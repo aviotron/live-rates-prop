@@ -1,5 +1,17 @@
 // Provider-neutral pieces of the rate lookup: grid cells, prompt, parsing and validation.
 
+// Models the page may pick. Anything else is refused.
+export const MODELS = {
+  "claude-opus-5-5": "Opus 5.5",
+  "claude-sonnet-5-5": "Sonnet 5.5",
+  "claude-haiku-5-5": "Haiku 5.5",
+};
+export const DEFAULT_MODEL = "claude-opus-5-5";
+export function pickModel(requested, env = {}) {
+  if (requested !== undefined && requested !== null && requested !== "") return MODELS[requested] ? requested : null;
+  return MODELS[env.RATES_MODEL] ? env.RATES_MODEL : DEFAULT_MODEL;
+}
+
 export const CELL_DEG = 0.025;              // ~2.8 km north-south
 export const CACHE_DAYS = 14;
 export const PENDING_MINUTES = 6;           // after this a stuck lookup can be retried

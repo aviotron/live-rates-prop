@@ -3,7 +3,7 @@
 // retry it and spend the API key twice.
 import { getStore } from "@netlify/blobs";
 import { getSigningKey, workerToken, safeEqual } from "../lib/auth.mjs";
-import { parseCell, extractJson, validateResult } from "../lib/rates-core.mjs";
+import { parseCell, extractJson, validateResult, MODELS } from "../lib/rates-core.mjs";
 import * as anthropicProvider from "../lib/llm-anthropic.mjs";
 
 export function getProvider(env) {
@@ -28,27 +28,32 @@ async function placeName(lat, lng, fetchImpl) {
 export async function handleWorker(req, { env, store, now = () => Date.now(), fetchImpl = fetch, provider = null, client = null }) {
   let body;
   try { body = await req.json(); } catch { return new Response(null, { status: 400 }); }
-  const cell = body?.cell, center = parseCell(cell);
+  const cell = body?.cell, center = parseCell(cell), model = body?.model;
   const signingKey = await getSigningKey(env);
-  if (!center || !signingKey || !safeEqual(String(body?.token || ""), await workerToken(signingKey, cell))) {
+  if (!center || !MODELS[model] || !signingKey || !safeEqual(String(body?.token || ""), await workerToken(signingKey, cell, model))) {
     return new Response(null, { status: 403 });
   }
   const key = `cell/${cell}`;
+  const pending = await store.get(key, { type: "json", consistency: "strong" });
   try {
     const place = await placeName(center.lat, center.lng, fetchImpl);
     const p = provider ?? getProvider(env);
-    const { text, seenUrls, model } = await p.research({ ...center, place }, env, client);
+    const { text, seenUrls, model: usedModel } = await p.research({ ...center, place, model }, env, client);
     const raw = extractJson(text);
     if (!raw) throw new Error("could not read the model's answer");
     const data = validateResult(raw, center, seenUrls);
     await store.setJSON(key, {
       status: "done",
       fetchedAt: now(),
-      data: { center, place, model, summary: data.summary, areas: data.areas },
+      requestedModel: model,
+      data: { center, place, model: usedModel || model, modelName: MODELS[usedModel] || MODELS[model], summary: data.summary, areas: data.areas },
     });
   } catch (err) {
     console.error("rates lookup failed", cell, err);
-    await store.setJSON(key, { status: "error", at: now(), message: "The lookup failed. It will be retried later." });
+    // If this was a refresh with another model, keep the earlier result.
+    await store.setJSON(key, pending?.previous?.status === "done"
+      ? pending.previous
+      : { status: "error", at: now(), message: "The lookup failed. It will be retried later." });
   }
   return new Response(null, { status: 204 });
 }

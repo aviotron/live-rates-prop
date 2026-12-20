@@ -1,9 +1,8 @@
 // Claude with server-side web search. To use another provider, add a module with the
 // same research() signature and pick it in getProvider() in rates-worker.mjs.
 import Anthropic from "@anthropic-ai/sdk";
-import { SYSTEM_PROMPT, userPrompt, collectUrls } from "./rates-core.mjs";
+import { SYSTEM_PROMPT, userPrompt, collectUrls, DEFAULT_MODEL } from "./rates-core.mjs";
 
-const DEFAULT_MODEL = "claude-opus-5-5";
 // Models that accept server-side refusal fallbacks.
 const FALLBACK_MODELS = new Set(["claude-opus-5-5", "claude-opus-5", "claude-fable-5-2", "claude-fable-5-1", "claude-sonnet-5-5"]);
 const MAX_RESUMES = 5;
@@ -11,10 +10,10 @@ const MAX_RESUMES = 5;
 /**
  * @returns {Promise<{text: string, seenUrls: Set<string>, model: string, stopReason: string}>}
  */
-export async function research({ lat, lng, place }, env, client = null) {
+export async function research({ lat, lng, place, model: requestedModel }, env, client = null) {
   if (!env.ANTHROPIC_API_KEY) throw new Error("ANTHROPIC_API_KEY is not set");
   const anthropic = client ?? new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, timeout: 8 * 60 * 1000 });
-  const model = env.ANTHROPIC_MODEL || DEFAULT_MODEL;
+  const model = requestedModel || env.RATES_MODEL || DEFAULT_MODEL;
   const effort = ["low", "medium", "high"].includes(env.ANTHROPIC_EFFORT) ? env.ANTHROPIC_EFFORT : "medium";
 
   const params = {

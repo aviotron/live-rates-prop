@@ -81,7 +81,7 @@ export async function isAuthenticated(request, env) {
   return verifySessionValue(key, readCookie(request.headers.get("cookie"), SESSION_COOKIE));
 }
 
-/** Token the rates function hands to the background worker for one grid cell. */
-export async function workerToken(key, cell) {
-  return sign(key, "worker:" + cell);
+/** Token the rates function hands to the background worker for one grid cell and model. */
+export async function workerToken(key, cell, model) {
+  return sign(key, `worker:${cell}:${model}`);
 }

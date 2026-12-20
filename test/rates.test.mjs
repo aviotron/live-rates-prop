@@ -8,9 +8,11 @@ import { research } from "../netlify/lib/llm-anthropic.mjs";
 import { memoryStore, ENV } from "./helpers.mjs";
 
 const LAT = 27.9025, LNG = 78.0815;
-async function authedReq(path) {
+async function authedReq(path, body) {
   const key = await getSigningKey(ENV);
-  return new Request("https://example.netlify.app" + path, { headers: { cookie: `${SESSION_COOKIE}=${await createSessionValue(key)}` } });
+  const headers = { cookie: `${SESSION_COOKIE}=${await createSessionValue(key)}` };
+  if (body === undefined) return new Request("https://example.netlify.app" + path, { headers });
+  return new Request("https://example.netlify.app" + path, { method: "POST", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify(body) });
 }
 
 test("cells", () => {
@@ -65,17 +67,26 @@ test("rates: needs a session, validates input", async () => {
   assert.equal(bad.status, 400);
 });
 
-test("rates: miss starts the worker, then pending, then cache hit; worker stores checked data", async () => {
+test("rates: GET only reads; POST starts the worker, then pending, then cache hit", async () => {
   const store = memoryStore();
   const calls = [];
   const fetchImpl = async (url, init) => { calls.push({ url: String(url), init }); return new Response(null, { status: 202 }); };
-  const r1 = await handleRates(await authedReq(`/api/rates?lat=${LAT}&lng=${LNG}`), { env: ENV, store, fetchImpl });
+  const r0 = await handleRates(await authedReq(`/api/rates?lat=${LAT}&lng=${LNG}`), { env: ENV, store, fetchImpl });
+  const d0 = await r0.json();
+  assert.equal(d0.status, "none");
+  assert.equal(d0.live, true);
+  assert.equal(d0.remaining, 3);
+  assert.equal(calls.length, 0, "a GET must never start a lookup");
+
+  const r1 = await handleRates(await authedReq(`/api/rates`, { lat: LAT, lng: LNG }), { env: ENV, store, fetchImpl });
   assert.equal(r1.status, 202);
-  assert.equal((await r1.json()).status, "pending");
+  const d1 = await r1.json();
+  assert.equal(d1.status, "pending");
+  assert.equal(d1.remaining, 2);
   assert.equal(calls.length, 1);
   assert.equal(calls[0].url, "https://example.netlify.app/.netlify/functions/rates-worker");
 
-  const r2 = await handleRates(await authedReq(`/api/rates?lat=${LAT + 0.001}&lng=${LNG}`), { env: ENV, store, fetchImpl });
+  const r2 = await handleRates(await authedReq(`/api/rates`, { lat: LAT + 0.001, lng: LNG }), { env: ENV, store, fetchImpl });
   assert.equal((await r2.json()).status, "pending");
   assert.equal(calls.length, 1, "second call in the same cell must not start another lookup");
 
@@ -107,14 +118,18 @@ test("rates: miss starts the worker, then pending, then cache hit; worker stores
 test("worker refuses a bad token and records failures without throwing", async () => {
   const store = memoryStore();
   const cell = cellFor(LAT, LNG);
-  const forged = await handleWorker(new Request("https://x/api/rates-worker", { method: "POST", body: JSON.stringify({ cell, token: "nope" }) }),
+  const forged = await handleWorker(new Request("https://x/.netlify/functions/rates-worker", { method: "POST", body: JSON.stringify({ cell, model: "claude-opus-5-5", token: "nope" }) }),
     { env: ENV, store, provider: { research: async () => { throw new Error("should not run"); } } });
   assert.equal(forged.status, 403);
   assert.equal(store.data.size, 0);
 
   const key = await getSigningKey(ENV);
   const failing = { research: async () => { throw new Error("boom"); } };
-  const r = await handleWorker(new Request("https://x/api/rates-worker", { method: "POST", body: JSON.stringify({ cell, token: await workerToken(key, cell) }) }),
+  // A valid token for one model can't be reused for another.
+  const swapped = await handleWorker(new Request("https://x/.netlify/functions/rates-worker", { method: "POST", body: JSON.stringify({ cell, model: "claude-opus-5-5", token: await workerToken(key, cell, "claude-haiku-5-5") }) }),
+    { env: ENV, store, provider: { research: async () => { throw new Error("should not run"); } } });
+  assert.equal(swapped.status, 403);
+  const r = await handleWorker(new Request("https://x/.netlify/functions/rates-worker", { method: "POST", body: JSON.stringify({ cell, model: "claude-opus-5-5", token: await workerToken(key, cell, "claude-opus-5-5") }) }),
     { env: ENV, store, provider: failing, fetchImpl: async () => new Response("{}") });
   assert.equal(r.status, 204);
   assert.equal(JSON.parse(store.data.get(`cell/${cell}`)).status, "error");
@@ -125,7 +140,7 @@ test("daily cap stops new lookups", async () => {
   const fetchImpl = async () => new Response(null, { status: 202 });
   const statuses = [];
   for (let i = 0; i < 4; i++) {
-    const r = await handleRates(await authedReq(`/api/rates?lat=${20 + i}&lng=${78}`), { env: ENV, store, fetchImpl });
+    const r = await handleRates(await authedReq(`/api/rates`, { lat: 20 + i, lng: 78 }), { env: ENV, store, fetchImpl });
     statuses.push(r.status);
   }
   assert.deepEqual(statuses, [202, 202, 202, 429]);
@@ -133,7 +148,11 @@ test("daily cap stops new lookups", async () => {
 
 test("no API key means lookups are off, not an error", async () => {
   const store = memoryStore();
-  const r = await handleRates(await authedReq(`/api/rates?lat=${LAT}&lng=${LNG}`), { env: { APP_PASSWORD: ENV.APP_PASSWORD }, store });
+  const noKey = { APP_PASSWORD: ENV.APP_PASSWORD };
+  const g = await (await handleRates(await authedReq(`/api/rates?lat=${LAT}&lng=${LNG}`), { env: noKey, store })).json();
+  assert.equal(g.status, "none");
+  assert.equal(g.live, false);
+  const r = await handleRates(await authedReq(`/api/rates`, { lat: LAT, lng: LNG }), { env: noKey, store });
   assert.equal((await r.json()).status, "disabled");
 });
 
@@ -160,9 +179,54 @@ test("anthropic provider: request shape, pause_turn resume, URL collection", asy
   assert.deepEqual(extractJson(out.text), { summary: "s", areas: [] });
 
   const other = { beta: { messages: { create: async (p) => { requests.push(p); return { stop_reason: "end_turn", content: [] }; } } } };
-  await research({ lat: 1, lng: 2 }, { ANTHROPIC_API_KEY: "k", ANTHROPIC_MODEL: "claude-haiku-5-5" }, other);
+  await research({ lat: 1, lng: 2 }, { ANTHROPIC_API_KEY: "k", RATES_MODEL: "claude-haiku-5-5" }, other);
+  assert.equal(requests.at(-1).model, "claude-haiku-5-5");
   assert.equal(requests.at(-1).fallbacks, undefined);
+  await research({ lat: 1, lng: 2 }, { ANTHROPIC_API_KEY: "k", RATES_MODEL: "claude-sonnet-5-5" }, other);
+  assert.equal(requests.at(-1).model, "claude-sonnet-5-5");
+  assert.equal(requests.at(-1).fallbacks, "default");
 
   const refusing = { beta: { messages: { create: async () => ({ stop_reason: "refusal", content: [] }) } } };
   await assert.rejects(research({ lat: 1, lng: 2 }, { ANTHROPIC_API_KEY: "k" }, refusing));
+});
+
+test("models: allowlist, default, refresh with another model, failed refresh keeps the old result", async () => {
+  const store = memoryStore();
+  const calls = [];
+  const fetchImpl = async (url, init) => { calls.push(JSON.parse(init.body)); return new Response(null, { status: 202 }); };
+  const env = { ...ENV, DAILY_LOOKUP_LIMIT: "10" };
+
+  const bad = await handleRates(await authedReq(`/api/rates`, { lat: LAT, lng: LNG, model: "gpt-5" }), { env, store, fetchImpl });
+  assert.equal(bad.status, 400);
+  assert.equal(calls.length, 0);
+
+  await handleRates(await authedReq(`/api/rates`, { lat: LAT, lng: LNG }), { env, store, fetchImpl });
+  assert.equal(calls[0].model, "claude-opus-5-5", "default model");
+
+  const provider = { async research({ lat, lng, model }) {
+    return { model, seenUrls: new Set(["https://l.example.in/a"]),
+      text: `<json>${JSON.stringify({ summary: "s", areas: [{ name: "A", lat, lng, min_per_gaj: 20000, max_per_gaj: 30000, kind: "plots", sources: ["https://l.example.in/a"] }] })}</json>` };
+  } };
+  const runWorker = (body, p = provider) => handleWorker(new Request("https://x/w", { method: "POST", body: JSON.stringify(body) }), { env, store, provider: p, fetchImpl: async () => new Response("{}") });
+  await runWorker(calls[0]);
+
+  const sameModel = await (await handleRates(await authedReq(`/api/rates`, { lat: LAT, lng: LNG, model: "claude-opus-5-5" }), { env, store, fetchImpl })).json();
+  assert.equal(sameModel.status, "ready");
+  assert.equal(sameModel.requestedModel, "claude-opus-5-5");
+  assert.equal(sameModel.modelName, "Opus 5.5");
+  assert.equal(calls.length, 1, "same model on a fresh cell is not looked up again");
+
+  const refresh = await handleRates(await authedReq(`/api/rates`, { lat: LAT, lng: LNG, model: "claude-haiku-5-5" }), { env, store, fetchImpl });
+  assert.equal(refresh.status, 202);
+  assert.equal(calls[1].model, "claude-haiku-5-5");
+  await runWorker(calls[1]);
+  const afterRefresh = await (await handleRates(await authedReq(`/api/rates?lat=${LAT}&lng=${LNG}`), { env, store, fetchImpl })).json();
+  assert.equal(afterRefresh.requestedModel, "claude-haiku-5-5");
+  assert.equal(afterRefresh.modelName, "Haiku 5.5");
+
+  await handleRates(await authedReq(`/api/rates`, { lat: LAT, lng: LNG, model: "claude-sonnet-5-5" }), { env, store, fetchImpl });
+  await runWorker(calls[2], { research: async () => { throw new Error("boom"); } });
+  const kept = await (await handleRates(await authedReq(`/api/rates?lat=${LAT}&lng=${LNG}`), { env, store, fetchImpl })).json();
+  assert.equal(kept.status, "ready");
+  assert.equal(kept.requestedModel, "claude-haiku-5-5", "a failed refresh keeps the earlier result");
 });

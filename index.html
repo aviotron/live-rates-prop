@@ -45,6 +45,19 @@ body{font-family:'Inter',sans-serif;overflow:hidden}
       <svg class="animate-spin h-3.5 w-3.5 text-emerald-600" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path></svg>
       <span id="live-status-text">Looking up rates near here...</span>
     </div>
+    <div id="live-controls" class="hidden mt-2 flex flex-wrap items-center gap-2">
+      <button id="get-rates-btn" type="button" class="hidden inline-flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 active:scale-95 disabled:bg-slate-400 disabled:active:scale-100 text-white shadow-md shadow-emerald-600/25 rounded-full px-3.5 py-1.5 text-[12px] font-semibold">
+        <span>₹</span><span id="get-rates-text">Get rates for this area</span>
+      </button>
+      <label class="inline-flex items-center gap-1 bg-white/95 backdrop-blur-md shadow-md rounded-full border border-slate-200/80 pl-3 pr-1 py-0.5 text-[11px] font-medium text-slate-500">
+        <span>Model</span>
+        <select id="model-select" title="Model used for new lookups" class="bg-transparent text-[12px] font-semibold text-slate-800 py-1 pr-1 focus:outline-none">
+          <option value="claude-opus-5-5">Opus 5.5 · most thorough</option>
+          <option value="claude-sonnet-5-5">Sonnet 5.5 · about half the cost</option>
+          <option value="claude-haiku-5-5">Haiku 5.5 · cheapest</option>
+        </select>
+      </label>
+    </div>
   </div>
 </div>
 
@@ -111,6 +124,7 @@ body{font-family:'Inter',sans-serif;overflow:hidden}
   <div class="mt-3 pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
     <span id="info-coords" class="text-xs font-mono text-slate-500 bg-slate-100 px-2.5 py-1 rounded-lg select-all">0, 0</span>
     <div class="flex items-center gap-1.5">
+      <button id="info-get-rates-btn" type="button" class="hidden px-2.5 py-1.5 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg">Get rates here</button>
       <button id="copy-coords-btn" type="button" class="px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg">Copy</button>
       <button id="recenter-marker-btn" type="button" class="px-2.5 py-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg">Center</button>
     </div>
@@ -171,6 +185,10 @@ const rateDetailsBox=$('rate-details-box'), rateLabel=$('rate-label'), rateTierB
 const plotGajInput=$('plot-gaj-input'), plotEstCost=$('plot-est-cost');
 const toast=$('toast'), toastInner=$('toast-inner'), toastMessage=$('toast-message');
 const rateDisclaimer=$('rate-disclaimer'), liveStatus=$('live-status'), liveStatusText=$('live-status-text');
+const getRatesBtn=$('get-rates-btn'), getRatesText=$('get-rates-text'), infoGetRatesBtn=$('info-get-rates-btn');
+const liveControls=$('live-controls'), modelSelect=$('model-select');
+const MODEL_NAMES = {'claude-opus-5-5': 'Opus 5.5', 'claude-sonnet-5-5': 'Sonnet 5.5', 'claude-haiku-5-5': 'Haiku 5.5'};
+try { const saved = localStorage.getItem('rates-model'); if (MODEL_NAMES[saved]) modelSelect.value = saved; } catch {}
 const SEED_DISCLAIMER = rateDisclaimer.textContent;
 
 // ---- Helpers that were missing ----
@@ -222,6 +240,7 @@ function showInfoCard(title, address, lat, lng, rateData = null) {
   if (resolved) renderRateDetails(resolved, !rateData);
   else { currentSelectedRateData = null; rateDetailsBox.classList.add('hidden'); }
   infoCard.classList.remove('hidden');
+  if (typeof checkCell === 'function') checkCell(lat, lng);
 }
 function getRateTier(avg) {
   if (avg >= 45000) return {label:'Premium', color:'#e11d48', badgeClass:'bg-rose-100 text-rose-700'};
@@ -259,7 +278,7 @@ function renderRateDetails(loc, isNearby) {
     });
   }
   rateDisclaimer.textContent = loc.live
-    ? `Sellers' asking prices found online on ${new Date(loc.fetchedAt).toLocaleDateString('en-IN', {day: 'numeric', month: 'short', year: 'numeric'})}. Deals usually close lower. Pin spots are approximate. 1 gaj = 9 sq ft.`
+    ? `Sellers' asking prices found online on ${new Date(loc.fetchedAt).toLocaleDateString('en-IN', {day: 'numeric', month: 'short', year: 'numeric'})}${loc.modelName ? ` by ${loc.modelName}` : ''}. Deals usually close lower. Pin spots are approximate. 1 gaj = 9 sq ft.`
     : SEED_DISCLAIMER;
   updatePlotCostEstimate();
   rateDetailsBox.classList.remove('hidden');
@@ -295,18 +314,56 @@ function initPropertyRateLayer() {
 }
 
 // ---- Live rates (only when the page runs on Netlify with the /api/rates function) ----
-// Rates are looked up per grid cell of about 2.8 km around the map centre, cached on the
-// server for 14 days, and fetched again only when you move to a cell not loaded yet.
+// Moving the map only reads rates already saved on the server (free). A new lookup, which
+// spends LLM tokens, starts only when you press "Get rates". Results are saved per grid
+// cell of about 2.8 km for 14 days, so anyone opening that area later sees them for free.
 const CELL_DEG = 0.025, LIVE_MIN_ZOOM = 12, POLL_MS = 6000, MAX_POLLS = 50;
-const cellStates = new Map(); // cell -> 'pending' | 'done' | 'error'
-let liveDisabled = false, liveTimer = null, limitNoticeShown = false;
+const cellStates = new Map(); // cell -> 'checking' | 'none' | 'pending' | 'done' | 'error'
+const cellModels = new Map(); // cell -> model id of the saved result
+const selectedModel = () => modelSelect.value;
+// What a button would do for a cell: 'get', 'refresh' (saved with another model) or null.
+function lookupAction(cell) {
+  const st = cellStates.get(cell);
+  if (st === 'none') return 'get';
+  if (st === 'done' && cellModels.get(cell) && cellModels.get(cell) !== selectedModel()) return 'refresh';
+  return null;
+}
+let liveAvailable = true, liveEnabled = false, remainingToday = null, liveTimer = null;
 const cellFor = (lat, lng) => `${Math.floor(lat / CELL_DEG)}_${Math.floor(lng / CELL_DEG)}`;
 function updateLiveStatus() {
   const pending = [...cellStates.values()].filter(v => v === 'pending').length;
   liveStatus.classList.toggle('hidden', pending === 0);
-  if (pending) liveStatusText.textContent = pending > 1 ? `Looking up rates in ${pending} areas...` : 'Looking up rates near here...';
+  if (pending) liveStatusText.textContent = pending > 1 ? `Looking up rates in ${pending} areas...` : 'Looking up rates for this area. This can take a minute or two.';
+  refreshRateButtons();
 }
-function mergeLiveAreas(data) {
+function refreshRateButtons() {
+  const usable = liveAvailable && liveEnabled && showPropertyRates;
+  const zoomOk = map.getZoom() >= LIVE_MIN_ZOOM;
+  liveControls.classList.toggle('hidden', !(usable && zoomOk));
+  const c = map.getCenter();
+  const action = lookupAction(cellFor(c.lat, c.lng));
+  const noneLeft = remainingToday === 0;
+  getRatesBtn.classList.toggle('hidden', !(usable && zoomOk && action));
+  getRatesBtn.disabled = noneLeft;
+  const left = remainingToday != null ? ` · ${remainingToday} left today` : '';
+  getRatesText.textContent = noneLeft ? "Today's lookups are used up" :
+    (action === 'refresh' ? `Refresh with ${MODEL_NAMES[selectedModel()]}` : 'Get rates for this area') + left;
+  const f = currentFocusedCoords;
+  const infoAction = f ? lookupAction(cellFor(f[0], f[1])) : null;
+  infoGetRatesBtn.classList.toggle('hidden', !(usable && f && !infoCard.classList.contains('hidden') && infoAction && !noneLeft));
+  infoGetRatesBtn.textContent = infoAction === 'refresh' ? `Refresh with ${MODEL_NAMES[selectedModel()]}` : 'Get rates here';
+}
+modelSelect.addEventListener('change', () => {
+  try { localStorage.setItem('rates-model', modelSelect.value); } catch {}
+  refreshRateButtons();
+});
+function mergeLiveAreas(data, cell) {
+  // A refresh with another model replaces that cell's earlier live results.
+  const before = ALIGARH_PROPERTY_RATES.length;
+  for (let i = ALIGARH_PROPERTY_RATES.length - 1; i >= 0; i--) {
+    if (ALIGARH_PROPERTY_RATES[i].live && ALIGARH_PROPERTY_RATES[i].cell === cell) ALIGARH_PROPERTY_RATES.splice(i, 1);
+  }
+  if (ALIGARH_PROPERTY_RATES.length !== before) initPropertyRateLayer();
   let added = 0;
   for (const a of data.areas || []) {
     const minRate = Number(a.minRate), maxRate = Number(a.maxRate), lat = Number(a.lat), lng = Number(a.lng);
@@ -318,53 +375,82 @@ function mergeLiveAreas(data) {
     const loc = {name, lat, lng, minRate, maxRate, avgRate: (minRate + maxRate) / 2,
       kind: a.kind === 'plots' ? 'plots' : 'estimate', thin: !!a.thin, note: String(a.note || ''),
       sources: Array.isArray(a.sources) ? a.sources.filter(u => /^https?:\/\//.test(u)).slice(0, 4) : [],
-      live: true, fetchedAt: data.fetchedAt, place: data.place || ''};
+      live: true, fetchedAt: data.fetchedAt, place: data.place || '', cell,
+      modelName: MODEL_NAMES[data.requestedModel] || MODEL_NAMES[data.model] || ''};
     ALIGARH_PROPERTY_RATES.push(loc);
     addRatePill(loc);
     added++;
   }
   return added;
 }
-async function requestCell(lat, lng, polls = 0) {
-  const cell = cellFor(lat, lng);
-  let res;
-  try { res = await fetch(`/api/rates?lat=${lat.toFixed(5)}&lng=${lng.toFixed(5)}`, {headers: {'Accept': 'application/json'}, credentials: 'same-origin'}); }
-  catch { cellStates.delete(cell); updateLiveStatus(); return; }
-  if (res.status === 404) { liveDisabled = true; cellStates.clear(); updateLiveStatus(); return; } // static hosting, no API
-  if (res.status === 401) { location.href = '/login'; return; }
+async function callRates(method, lat, lng) {
+  const opts = {credentials: 'same-origin', headers: {'Accept': 'application/json'}};
+  let url = '/api/rates';
+  if (method === 'POST') { opts.method = 'POST'; opts.headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify({lat: +lat.toFixed(5), lng: +lng.toFixed(5), model: selectedModel()}); }
+  else url += `?lat=${lat.toFixed(5)}&lng=${lng.toFixed(5)}`;
+  const res = await fetch(url, opts);
+  if (res.status === 404 || res.status === 405) { liveAvailable = false; return null; } // static hosting, no API
+  if (res.status === 401) { location.href = '/login'; return null; }
   let data = {};
   try { data = await res.json(); } catch {}
+  if (typeof data.live === 'boolean') liveEnabled = data.live;
+  if (typeof data.remaining === 'number') remainingToday = data.remaining;
+  return data;
+}
+// Handles any answer for a cell. Polls (cache reads only) while a lookup is running.
+function handleCellData(cell, lat, lng, data, polls, announce) {
+  if (!data) { cellStates.delete(cell); updateLiveStatus(); return; }
+  if (data.status === 'ready') {
+    cellStates.set(cell, 'done');
+    if (data.requestedModel || data.model) cellModels.set(cell, data.requestedModel || data.model);
+    updateLiveStatus();
+    const added = mergeLiveAreas(data, cell);
+    if (announce) showToast(added ? `Found rates for ${added} more area${added > 1 ? 's' : ''}` : 'No new plot listings found for this area', added ? 'success' : undefined);
+    return;
+  }
   if (data.status === 'pending') {
     cellStates.set(cell, 'pending'); updateLiveStatus();
     if (polls >= MAX_POLLS) { cellStates.set(cell, 'error'); updateLiveStatus(); showToast('The rate lookup is taking too long. Try this area again later.', 'error'); return; }
-    setTimeout(() => requestCell(lat, lng, polls + 1), POLL_MS);
+    setTimeout(async () => {
+      let next = null;
+      try { next = await callRates('GET', lat, lng); } catch {}
+      handleCellData(cell, lat, lng, next, polls + 1, true);
+    }, POLL_MS);
     return;
   }
-  if (data.status === 'ready') {
-    cellStates.set(cell, 'done'); updateLiveStatus();
-    const added = mergeLiveAreas(data);
-    if (!data.cached) showToast(added ? `Found rates for ${added} more area${added > 1 ? 's' : ''}` : 'No new plot listings found near here', added ? 'success' : undefined);
-    return;
-  }
-  if (data.status === 'disabled') { liveDisabled = true; cellStates.clear(); updateLiveStatus(); return; }
-  if (data.status === 'limit') {
-    cellStates.delete(cell); updateLiveStatus();
-    if (!limitNoticeShown) { limitNoticeShown = true; showToast(data.message || "Today's lookup limit is used up.", 'error'); }
-    return;
-  }
+  if (data.status === 'none') { cellStates.set(cell, 'none'); updateLiveStatus(); return; }
+  if (data.status === 'limit') { cellStates.set(cell, 'none'); updateLiveStatus(); showToast(data.message || "Today's lookups are used up.", 'error'); return; }
+  if (data.status === 'disabled') { liveEnabled = false; cellStates.set(cell, 'none'); updateLiveStatus(); showToast('Live lookups are off: no API key is set on the server.', 'error'); return; }
   cellStates.set(cell, 'error'); updateLiveStatus();
-  if (polls > 0) showToast(data.message || 'The rate lookup failed.', 'error');
+  if (announce) showToast(data.message || 'The rate lookup failed.', 'error');
 }
-function maybeLookupCentre() {
-  if (liveDisabled || !showPropertyRates || map.getZoom() < LIVE_MIN_ZOOM) return;
-  const c = map.getCenter();
-  const cell = cellFor(c.lat, c.lng);
-  if (cellStates.has(cell)) return;
-  if ([...cellStates.values()].filter(v => v === 'pending').length >= 2) return;
+// Free: read whatever is saved for this cell.
+async function checkCell(lat, lng) {
+  if (!liveAvailable) return;
+  const cell = cellFor(lat, lng);
+  if (cellStates.has(cell)) { refreshRateButtons(); return; }
+  cellStates.set(cell, 'checking');
+  let data = null;
+  try { data = await callRates('GET', lat, lng); } catch {}
+  handleCellData(cell, lat, lng, data, 0, false);
+}
+// Spends a lookup: only from the buttons.
+async function lookupCell(lat, lng) {
+  if (!liveAvailable) return;
+  const cell = cellFor(lat, lng);
+  if (!lookupAction(cell)) return;
   cellStates.set(cell, 'pending'); updateLiveStatus();
-  requestCell(c.lat, c.lng);
+  let data = null;
+  try { data = await callRates('POST', lat, lng); } catch {}
+  handleCellData(cell, lat, lng, data, 0, true);
 }
-map.on('moveend', () => { clearTimeout(liveTimer); liveTimer = setTimeout(maybeLookupCentre, 1200); });
+getRatesBtn.addEventListener('click', () => { const c = map.getCenter(); lookupCell(c.lat, c.lng); });
+infoGetRatesBtn.addEventListener('click', () => { if (currentFocusedCoords) lookupCell(currentFocusedCoords[0], currentFocusedCoords[1]); });
+map.on('movestart', () => getRatesBtn.classList.add('hidden'));
+map.on('moveend', () => {
+  clearTimeout(liveTimer);
+  liveTimer = setTimeout(() => { const c = map.getCenter(); if (map.getZoom() >= LIVE_MIN_ZOOM) checkCell(c.lat, c.lng); else refreshRateButtons(); }, 600);
+});
 function placeSearchMarker(lat, lng, title, address, zoom = 15) {
   if (activeMarker) map.removeLayer(activeMarker);
   activeMarker = L.marker([lat, lng], {icon: createPinIcon()}).addTo(map);
@@ -505,6 +591,7 @@ ratesToggleBtn.addEventListener('click', () => {
     map.removeLayer(propertyRateLayer); ratesToggleBtn.classList.add(...off); ratesToggleBtn.classList.remove(...on);
     rateLegend.classList.remove('sm:flex'); showToast('Rates hidden');
   }
+  refreshRateButtons();
 });
 plotGajInput.addEventListener('input', updatePlotCostEstimate);
 layerButtons.forEach(btn => btn.addEventListener('click', () => {
@@ -520,7 +607,7 @@ layerButtons.forEach(btn => btn.addEventListener('click', () => {
   }
   layerMenu.classList.add('hidden');
 }));
-$('close-info-btn').addEventListener('click', () => { infoCard.classList.add('hidden'); if (activeMarker) { map.removeLayer(activeMarker); activeMarker = null; } });
+$('close-info-btn').addEventListener('click', () => { infoCard.classList.add('hidden'); if (activeMarker) { map.removeLayer(activeMarker); activeMarker = null; } refreshRateButtons(); });
 $('recenter-marker-btn').addEventListener('click', () => { if (currentFocusedCoords) map.flyTo(currentFocusedCoords, 16, {duration: .9}); });
 $('copy-coords-btn').addEventListener('click', async () => {
   if (!currentFocusedCoords) return;
@@ -534,7 +621,7 @@ $('copy-coords-btn').addEventListener('click', async () => {
   }
 });
 initPropertyRateLayer();
-if (location.protocol === 'https:' || location.hostname === 'localhost') setTimeout(maybeLookupCentre, 800);
+if (location.protocol === 'https:' || location.hostname === 'localhost') setTimeout(() => { const c = map.getCenter(); checkCell(c.lat, c.lng); }, 500);
 })();
 </script>
 </body>

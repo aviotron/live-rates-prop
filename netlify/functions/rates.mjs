@@ -1,10 +1,10 @@
-// GET /api/rates?lat=..&lng=..
-// Returns cached rates for the grid cell around the point, or starts a background
-// lookup and answers {status: "pending"} so the page can check back.
+// /api/rates: cached rates for the ~2.8 km grid cell around a point. Reading is free;
+// a new lookup (which spends tokens) only starts on an explicit POST from the page,
+// with one of the allowed models. A POST with another model refreshes the cell.
 import { getStore } from "@netlify/blobs";
 import { isAuthenticated, getSigningKey, workerToken, WORKER_PATH } from "../lib/auth.mjs";
 import {
-  cellFor, parseCell, parseLatLng, todayKey,
+  cellFor, parseCell, parseLatLng, todayKey, pickModel,
   CACHE_DAYS, PENDING_MINUTES, ERROR_RETRY_MINUTES,
 } from "../lib/rates-core.mjs";
 
@@ -12,56 +12,73 @@ const json = (body, status = 200) => new Response(JSON.stringify(body), {
   status, headers: { "content-type": "application/json", "cache-control": "no-store" },
 });
 
+// GET  /api/rates?lat=..&lng=..  -> only reads the cache (no tokens spent)
+// POST /api/rates {lat, lng}      -> starts a lookup for that cell if it isn't cached
 export async function handleRates(req, { env, store, now = Date.now(), fetchImpl = fetch }) {
-  if (req.method !== "GET") return json({ status: "bad_request" }, 405);
+  if (req.method !== "GET" && req.method !== "POST") return json({ status: "bad_request" }, 405);
   // The edge function already checks this; checking again keeps the function safe on its own.
   if (!(await isAuthenticated(req, env))) return json({ status: "unauthorized" }, 401);
 
   const url = new URL(req.url);
-  const point = parseLatLng(url.searchParams);
+  let params = url.searchParams;
+  let model = null;
+  if (req.method === "POST") {
+    let body = {};
+    try { body = await req.json(); } catch { /* handled below */ }
+    params = new URLSearchParams({ lat: String(body?.lat ?? ""), lng: String(body?.lng ?? "") });
+    model = pickModel(body?.model, env);
+    if (!model) return json({ status: "bad_request", message: "That model isn't allowed." }, 400);
+  }
+  const point = parseLatLng(params);
   if (!point) return json({ status: "bad_request", message: "lat and lng are required" }, 400);
   const cell = cellFor(point.lat, point.lng);
   const center = parseCell(cell);
   if (!center) return json({ status: "bad_request" }, 400);
   const key = `cell/${cell}`;
 
-  const entry = await store.get(key, { type: "json", consistency: "strong" });
-  if (entry?.status === "done" && now - entry.fetchedAt < CACHE_DAYS * 86400e3) {
-    return json({ status: "ready", cell, ...entry.data, fetchedAt: entry.fetchedAt, cached: true });
-  }
-  if (entry?.status === "pending" && now - entry.startedAt < PENDING_MINUTES * 60e3) {
-    return json({ status: "pending", cell, startedAt: entry.startedAt }, 202);
-  }
-  if (entry?.status === "error" && now - entry.at < ERROR_RETRY_MINUTES * 60e3) {
-    return json({ status: "error", cell, message: entry.message });
-  }
-
-  if (!env.ANTHROPIC_API_KEY) return json({ status: "disabled", cell, message: "Live lookups are off: no API key is set." });
-
+  const live = Boolean(env.ANTHROPIC_API_KEY);
   const limit = Math.max(0, parseInt(env.DAILY_LOOKUP_LIMIT || "20", 10) || 0);
   const usageKey = `usage/${todayKey(now)}`;
   const usage = (await store.get(usageKey, { type: "json", consistency: "strong" })) || { count: 0 };
-  if (usage.count >= limit) {
-    return json({ status: "limit", cell, message: `Today's limit of ${limit} new lookups is used up.` }, 429);
+  const remaining = Math.max(0, limit - usage.count);
+
+  const entry = await store.get(key, { type: "json", consistency: "strong" });
+  const fresh = entry?.status === "done" && now - entry.fetchedAt < CACHE_DAYS * 86400e3;
+  // A POST with a different model than the saved result looks the cell up again.
+  if (fresh && (req.method === "GET" || entry.requestedModel === model)) {
+    return json({ status: "ready", cell, ...entry.data, requestedModel: entry.requestedModel || entry.data?.model, fetchedAt: entry.fetchedAt, cached: req.method === "GET", live, remaining });
+  }
+  if (entry?.status === "pending" && now - entry.startedAt < PENDING_MINUTES * 60e3) {
+    return json({ status: "pending", cell, startedAt: entry.startedAt, live, remaining }, 202);
+  }
+  if (entry?.status === "error" && now - entry.at < ERROR_RETRY_MINUTES * 60e3) {
+    return json({ status: "error", cell, message: entry.message, live, remaining });
+  }
+
+  if (req.method === "GET") return json({ status: "none", cell, live, remaining });
+
+  if (!live) return json({ status: "disabled", cell, live, remaining: 0, message: "Live lookups are off: no API key is set." });
+  if (remaining <= 0) {
+    return json({ status: "limit", cell, live, remaining: 0, message: `Today's limit of ${limit} new lookups is used up.` }, 429);
   }
   await store.setJSON(usageKey, { count: usage.count + 1 });
-  await store.setJSON(key, { status: "pending", startedAt: now });
+  await store.setJSON(key, { status: "pending", startedAt: now, requestedModel: model, previous: fresh ? entry : undefined });
 
   const signingKey = await getSigningKey(env);
   try {
     const res = await fetchImpl(new URL(WORKER_PATH, url.origin), {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ cell, token: await workerToken(signingKey, cell) }),
+      body: JSON.stringify({ cell, model, token: await workerToken(signingKey, cell, model) }),
       signal: AbortSignal.timeout(10_000),
     });
     if (!res.ok && res.status !== 202) throw new Error(`worker answered ${res.status}`);
   } catch (err) {
     console.error("could not start rates worker", err);
-    await store.setJSON(key, { status: "error", at: now, message: "Could not start the lookup." });
-    return json({ status: "error", cell, message: "Could not start the lookup." }, 502);
+    await store.setJSON(key, fresh ? entry : { status: "error", at: now, message: "Could not start the lookup." });
+    return json({ status: "error", cell, message: "Could not start the lookup.", live, remaining: remaining - 1 }, 502);
   }
-  return json({ status: "pending", cell, startedAt: now }, 202);
+  return json({ status: "pending", cell, startedAt: now, live, remaining: remaining - 1 }, 202);
 }
 
 export default async (req) => handleRates(req, { env: process.env, store: getStore("rates") });
