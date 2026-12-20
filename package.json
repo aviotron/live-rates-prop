@@ -12,5 +12,9 @@
   "dependencies": {
     "@anthropic-ai/sdk": "^1.23.0",
     "@netlify/blobs": "^11.1.15"
+  },
+  "devDependencies": {
+    "jsdom": "^31.3.0",
+    "leaflet": "^1.9.4"
   }
 }

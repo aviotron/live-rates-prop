@@ -1,0 +1,123 @@
+// Runs index.html in jsdom with the real Leaflet and fake search/rates servers.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { JSDOM } from "jsdom";
+
+const require = createRequire(import.meta.url);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+function loadPage(server) {
+  const leaflet = readFileSync(require.resolve("leaflet/dist/leaflet.js"), "utf8");
+  const html = readFileSync(new URL("../index.html", import.meta.url), "utf8")
+    .replace(/<script src="https:\/\/cdn\.tailwindcss\.com"><\/script>/, "")
+    .replace(/<script src="https:\/\/unpkg\.com\/leaflet[^>]*><\/script>/, () => "<script>" + leaflet.replace(/<\/script>/g, "<\\/script>") + "</script>");
+  const calls = [];
+  const dom = new JSDOM(html, {
+    runScripts: "dangerously", pretendToBeVisual: true, url: "https://example.netlify.app/",
+    beforeParse(w) {
+      w.fetch = async (url, opts = {}) => { calls.push({ url: String(url), at: Date.now(), method: opts.method || "GET" }); return server(String(url), opts); };
+      w.navigator.geolocation = { getCurrentPosition() {} };
+      Object.defineProperty(w.HTMLElement.prototype, "clientWidth", { get() { return 1000; } });
+      Object.defineProperty(w.HTMLElement.prototype, "clientHeight", { get() { return 800; } });
+      w.HTMLElement.prototype.getBoundingClientRect = () => ({ left: 0, top: 0, right: 1000, bottom: 800, width: 1000, height: 800, x: 0, y: 0 });
+      w.console.error = () => {};
+    },
+  });
+  const w = dom.window, $ = id => w.document.getElementById(id);
+  return {
+    w, $, calls,
+    type(v) { $("search-input").value = v; $("search-input").dispatchEvent(new w.Event("input", { bubbles: true })); },
+    rows: () => [...$("search-results").querySelectorAll("button")].map(b => b.textContent.replace(/\s+/g, " ").trim()),
+    close: () => w.close(),
+  };
+}
+
+const ok = body => ({ ok: true, status: 200, json: async () => body });
+const PHOTON = [
+  { geometry: { coordinates: [78.0, 27.18] }, properties: { name: "Achal Ganj", city: "Agra", state: "Uttar Pradesh", countrycode: "IN" } },
+  { geometry: { coordinates: [77.2167, 28.6814] }, properties: { name: "Civil Lines", city: "Delhi", state: "Delhi", countrycode: "IN" } },
+  { geometry: { coordinates: [78.081, 27.903] }, properties: { name: "Civil Lines", city: "Aligarh", state: "Uttar Pradesh", countrycode: "IN" } },
+  { geometry: { coordinates: [78.0885, 27.8965] }, properties: { name: "Achal Taal", city: "Aligarh", state: "Uttar Pradesh", countrycode: "IN" } },
+  { geometry: { coordinates: [78.1, 27.92] }, properties: { name: "Achal Road", city: "Aligarh", state: "Uttar Pradesh", countrycode: "IN" } },
+  { geometry: { coordinates: [-0.12, 51.5] }, properties: { name: "Civil Lines Pub", city: "London", countrycode: "GB" } },
+];
+function makeServer(state) {
+  return async (u) => {
+    if (u.startsWith("/api/rates")) return { ok: false, status: 404, json: async () => ({}) };
+    if (u.includes("photon.komoot.io")) {
+      if (state.photon === "down") return { ok: false, status: 503, json: async () => ({}) };
+      if (state.photon === "empty") return ok({ features: [] });
+      const q = decodeURIComponent(u.match(/[?&]q=([^&]*)/)[1]).toLowerCase();
+      await sleep(q.startsWith("achal") ? 30 : 250); // "Civil" answers slower than "Achal"
+      return ok({ features: PHOTON.filter(f => f.properties.name.toLowerCase().split(" ").some(wd => q.split(" ").some(t => wd.startsWith(t)))) });
+    }
+    if (u.includes("nominatim.openstreetmap.org/search")) {
+      if (state.nominatim === "down") return { ok: false, status: 429, json: async () => ({}) };
+      if (u.includes("bounded=1")) return ok([]);
+      return ok([{ lat: "27.95", lon: "78.10", name: "Harduaganj Road", display_name: "Harduaganj Road, Aligarh, Uttar Pradesh, India" }]);
+    }
+    return { ok: false, status: 500, json: async () => ({}) };
+  };
+}
+
+test("page search: rate areas at once, Photon near the map, races, fallbacks, Enter", { timeout: 30000 }, async () => {
+  const state = { photon: "ok", nominatim: "ok" };
+  const p = loadPage(makeServer(state));
+  try {
+    await sleep(600);
+
+    // Partial words match the rate area at once, before any server answers.
+    p.type("civil line"); await sleep(370);
+    assert.deepEqual(p.rows().map(r => r.split("₹")[0]), ["Civil Lines, Aligarh"]);
+    await sleep(500);
+    const rows = p.rows();
+    assert.equal(rows.length, 2, "the Aligarh Photon hit repeats the rate area and is dropped; London is not in India");
+    assert.match(rows[1], /Delhi/);
+    const photonUrl = p.calls.filter(c => c.url.includes("photon")).pop().url;
+    assert.match(photonUrl, /lat=27\.\d+&lon=78\.\d+/);
+    assert.match(photonUrl, /bbox=68\.0,6\.5,97\.5,35\.7/);
+
+    // A slow answer for an older query must not replace a newer one.
+    p.type("Civil"); await sleep(360); p.type("Achal"); await sleep(700);
+    // Nearby places come before far ones even when Photon ranks them lower (Agra was first).
+    assert.deepEqual(p.rows().map(r => r.replace(/,.*/, "")), ["Achal TaalAchal Taal", "Achal RoadAchal Road", "Achal GanjAchal Ganj"]);
+
+    // Photon finds nothing: Nominatim in India, around the view first, a second apart.
+    state.photon = "empty"; p.calls.length = 0;
+    p.type("Harduaganj"); await sleep(1800);
+    assert.deepEqual(p.rows(), ["Harduaganj RoadHarduaganj Road, Aligarh, Uttar Pradesh, India"]);
+    const nom = p.calls.filter(c => c.url.includes("nominatim"));
+    assert.equal(nom.length, 2);
+    assert.match(nom[0].url, /bounded=1/);
+    assert.match(nom[1].url, /bounded=0/);
+    assert.ok(nom.every(c => c.url.includes("countrycodes=in")));
+    assert.ok(nom[1].at - nom[0].at >= 1000, "Nominatim is called at most once a second");
+
+    // Everything down: rate areas still show; otherwise a clear message.
+    state.photon = "down"; state.nominatim = "down";
+    p.type("swarna"); await sleep(400);
+    assert.match(p.rows()[0], /^Swarna Jayanti Nagar, Aligarh/);
+    p.type("zzzz nowhere"); await sleep(2800);
+    assert.match(p.$("search-results").textContent, /Search isn't working right now/);
+
+    // Enter picks the first row.
+    state.photon = "ok"; state.nominatim = "ok";
+    p.type("sirsyed"); await sleep(400);
+    p.$("search-input").dispatchEvent(new p.w.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await sleep(100);
+    assert.equal(p.$("info-title").textContent, "Sir Syed Nagar, Aligarh");
+    assert.equal(p.$("search-results").classList.contains("hidden"), true);
+
+    // A pick while a search is still running keeps the list closed.
+    p.type("civil"); await sleep(370);
+    p.$("search-results").querySelector("button").click();
+    await sleep(700);
+    assert.equal(p.$("search-results").classList.contains("hidden"), true);
+
+    // Coordinates still work.
+    p.type("27.9, 78.08"); await sleep(400);
+    assert.match(p.rows()[0], /Go to coordinates/);
+  } finally { p.close(); }
+});

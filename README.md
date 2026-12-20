@@ -15,6 +15,8 @@ Figures are sellers' asking prices from listing sites, not deal prices. Deals us
 - **Cache and spend limit:** results are stored in Netlify Blobs for 14 days per cell, so a cell costs one lookup per fortnight however often it's opened. `DAILY_LOOKUP_LIMIT` (default 20) caps new lookups per day (India time). A failed lookup is retried for that cell only after 30 minutes.
 - **Keys stay on the server:** the API key is only read inside the worker function and never reaches the page.
 
+**Search box:** while you type, rate areas whose names match show at once (partial words work, so "civil line" or "swarna" find their areas). Places come from [Photon](https://photon.komoot.io), an OpenStreetMap search made for search-as-you-type, limited to India and biased to the current map view; places within about 40 km of the view are listed first. If Photon fails or finds nothing, Nominatim is tried, first around the map view and then anywhere in India, at most once a second as its usage policy asks. Enter picks the first result. A late answer from an older search can't replace a newer one or reopen the list after you pick.
+
 On GitHub Pages (or any static host) the same `index.html` still works with the saved Aligarh rates; live lookups switch off by themselves because `/api/rates` isn't there.
 
 ## Setting it up on Netlify
@@ -54,6 +56,6 @@ Netlify can deploy from a private repo on its free plan, and no secrets live in 
 
 ```sh
 npm install
-npm test                    # unit tests with a mocked LLM, no key needed
+npm test                    # unit tests with a mocked LLM, plus the page's search in jsdom; no key needed
 npx netlify-cli dev         # reads a local .env with APP_PASSWORD and ANTHROPIC_API_KEY
 ```
