@@ -1,0 +1,446 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Aligarh Plot Rates Map</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://cdn.tailwindcss.com"></script>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin=""/>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+<style>
+body{font-family:'Inter',sans-serif;overflow:hidden}
+#map{height:100dvh;width:100vw;z-index:1}
+.user-location-marker{position:relative;width:20px;height:20px}
+.user-location-dot{position:absolute;top:50%;left:50%;width:14px;height:14px;background:#2563eb;border:2.5px solid #fff;border-radius:9999px;transform:translate(-50%,-50%);box-shadow:0 2px 6px rgba(37,99,235,.5);z-index:2}
+.user-location-pulse{position:absolute;top:50%;left:50%;width:40px;height:40px;background:rgba(37,99,235,.3);border-radius:9999px;transform:translate(-50%,-50%);animation:pulse-ring 2s cubic-bezier(.215,.61,.355,1) infinite;z-index:1}
+@keyframes pulse-ring{0%{transform:translate(-50%,-50%) scale(.4);opacity:.9}80%,100%{transform:translate(-50%,-50%) scale(1.4);opacity:0}}
+.custom-pin-icon{filter:drop-shadow(0 4px 6px rgba(0,0,0,.35))}
+.rate-pill-marker{display:inline-flex;align-items:center;gap:4px;padding:4px 9px;border-radius:9999px;font-family:'Inter',sans-serif;font-size:11px;font-weight:700;color:#fff;white-space:nowrap;border:2px solid #fff;box-shadow:0 3px 10px rgba(15,23,42,.25);cursor:pointer;transform:translate(-50%,-50%);transition:box-shadow .15s ease}
+.rate-pill-marker:hover{box-shadow:0 5px 14px rgba(15,23,42,.35)}
+.rate-pill-marker.thin{opacity:.85;border-style:dashed}
+.leaflet-control-attribution{font-size:10px!important;background:rgba(255,255,255,.75)!important;backdrop-filter:blur(4px);border-top-left-radius:8px}
+.custom-scrollbar::-webkit-scrollbar{width:6px}
+.custom-scrollbar::-webkit-scrollbar-thumb{background-color:rgba(156,163,175,.5);border-radius:9999px}
+</style>
+</head>
+<body class="bg-slate-100 text-slate-900 antialiased select-none">
+<div id="map"></div>
+
+<!-- Search -->
+<div class="fixed top-4 left-4 right-4 sm:right-auto sm:w-96 z-[1000] pointer-events-none">
+  <div class="pointer-events-auto relative">
+    <div class="flex items-center bg-white/95 backdrop-blur-md shadow-lg shadow-slate-900/10 rounded-2xl border border-slate-200/80 px-3.5 py-2.5 focus-within:ring-2 focus-within:ring-blue-500/40 focus-within:border-blue-500">
+      <svg class="w-5 h-5 text-slate-400 shrink-0 mr-2.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35m1.85-5.15a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
+      <input type="text" id="search-input" placeholder="Search Aligarh areas, places, or lat, lng" autocomplete="off" class="w-full bg-transparent text-sm text-slate-800 placeholder-slate-400 focus:outline-none"/>
+      <div id="search-spinner" class="hidden shrink-0 ml-2"><svg class="animate-spin h-4 w-4 text-blue-600" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path></svg></div>
+      <button id="clear-search-btn" type="button" title="Clear search" class="hidden shrink-0 ml-1.5 p-1 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-full"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg></button>
+    </div>
+    <div id="search-results" class="hidden mt-2 bg-white/95 backdrop-blur-md rounded-2xl shadow-xl border border-slate-200/80 max-h-80 overflow-y-auto custom-scrollbar divide-y divide-slate-100"></div>
+  </div>
+</div>
+
+<!-- Legend -->
+<div id="rate-legend" class="hidden sm:flex fixed top-4 right-4 z-[1000] bg-white/95 backdrop-blur-md shadow-lg shadow-slate-900/10 rounded-2xl border border-slate-200/80 px-3.5 py-2 items-center gap-3 text-[11px] font-medium text-slate-700">
+  <span class="font-semibold text-slate-900">Asking ₹/gaj:</span>
+  <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-emerald-600"></span>&lt;₹28k</span>
+  <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-amber-600"></span>₹28k–44k</span>
+  <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-rose-600"></span>₹45k+</span>
+</div>
+
+<!-- Controls -->
+<div class="fixed right-4 bottom-24 sm:bottom-8 z-[1000] flex flex-col gap-2.5 items-end">
+  <div id="layer-menu" class="hidden mb-1 bg-white/95 backdrop-blur-md p-2 rounded-2xl shadow-xl border border-slate-200/80 w-44">
+    <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400 px-2.5 py-1">Map style</div>
+    <div class="flex flex-col gap-1 mt-1">
+      <button data-layer="streets" class="layer-btn flex items-center justify-between w-full px-2.5 py-2 text-xs font-medium rounded-xl bg-blue-50 text-blue-700"><span>Streets</span><span class="w-2 h-2 rounded-full bg-blue-600 indicator"></span></button>
+      <button data-layer="satellite" class="layer-btn flex items-center justify-between w-full px-2.5 py-2 text-xs font-medium rounded-xl text-slate-700 hover:bg-slate-100"><span>Satellite</span><span class="w-2 h-2 rounded-full bg-transparent indicator"></span></button>
+      <button data-layer="dark" class="layer-btn flex items-center justify-between w-full px-2.5 py-2 text-xs font-medium rounded-xl text-slate-700 hover:bg-slate-100"><span>Dark mode</span><span class="w-2 h-2 rounded-full bg-transparent indicator"></span></button>
+      <button data-layer="terrain" class="layer-btn flex items-center justify-between w-full px-2.5 py-2 text-xs font-medium rounded-xl text-slate-700 hover:bg-slate-100"><span>Terrain</span><span class="w-2 h-2 rounded-full bg-transparent indicator"></span></button>
+    </div>
+  </div>
+  <button id="layer-toggle-btn" type="button" title="Switch map layer" class="w-11 h-11 bg-white/95 backdrop-blur-md hover:bg-slate-50 active:scale-95 text-slate-700 rounded-2xl shadow-lg border border-slate-200/80 flex items-center justify-center"><svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/></svg></button>
+  <button id="rates-toggle-btn" type="button" title="Toggle rates" class="w-11 h-11 bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white rounded-2xl shadow-lg shadow-emerald-600/30 border border-emerald-500/40 flex items-center justify-center font-bold text-base">₹</button>
+  <div class="flex flex-col bg-white/95 backdrop-blur-md rounded-2xl shadow-lg border border-slate-200/80 overflow-hidden">
+    <button id="zoom-in-btn" type="button" title="Zoom in" class="w-11 h-11 hover:bg-slate-50 text-slate-700 flex items-center justify-center border-b border-slate-200/70"><svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" d="M12 5v14m-7-7h14"/></svg></button>
+    <button id="zoom-out-btn" type="button" title="Zoom out" class="w-11 h-11 hover:bg-slate-50 text-slate-700 flex items-center justify-center"><svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" d="M5 12h14"/></svg></button>
+  </div>
+  <button id="locate-btn" type="button" title="Show current location" class="w-11 h-11 bg-blue-600 hover:bg-blue-700 active:scale-95 text-white rounded-2xl shadow-lg shadow-blue-600/30 flex items-center justify-center">
+    <svg id="locate-icon" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"></circle><path stroke-linecap="round" d="M12 2v3m0 14v3m10-10h-3M5 12H2m15.364 0a5.364 5.364 0 11-10.728 0 5.364 5.364 0 0110.728 0z"/></svg>
+    <svg id="locate-spinner" class="hidden animate-spin w-5 h-5" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path></svg>
+  </button>
+</div>
+
+<!-- Info card -->
+<div id="info-card" class="hidden fixed bottom-4 left-4 right-4 sm:right-auto sm:w-96 z-[1000] bg-white/95 backdrop-blur-md rounded-2xl shadow-2xl border border-slate-200/80 p-4">
+  <div class="flex items-start justify-between gap-3">
+    <div class="flex items-start gap-3 min-w-0">
+      <div class="shrink-0 w-9 h-9 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center mt-0.5"><svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 21s-6-5.686-6-10a6 6 0 1112 0c0 4.314-6 10-6 10z"/><circle cx="12" cy="11" r="2"/></svg></div>
+      <div class="min-w-0">
+        <h3 id="info-title" class="text-sm font-semibold text-slate-900 truncate">Selected location</h3>
+        <p id="info-address" class="text-xs text-slate-500 mt-0.5 line-clamp-2 leading-relaxed"></p>
+      </div>
+    </div>
+    <button id="close-info-btn" type="button" title="Close" class="shrink-0 p-1 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-lg"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" d="M6 18L18 6M6 6l12 12"/></svg></button>
+  </div>
+  <div id="rate-details-box" class="hidden mt-3 p-3 rounded-xl bg-slate-50 border border-slate-200/80">
+    <div class="flex items-center justify-between gap-2">
+      <span id="rate-label" class="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Asking rate</span>
+      <span id="rate-tier-badge" class="text-[10px] font-semibold px-2 py-0.5 rounded-full"></span>
+    </div>
+    <div class="mt-1 flex items-baseline justify-between gap-2">
+      <div id="rate-range-text" class="text-sm font-bold text-slate-900"></div>
+      <div id="rate-sqft-text" class="text-[11px] font-medium text-slate-500"></div>
+    </div>
+    <p id="rate-source-text" class="text-[10px] text-slate-500 mt-1"></p>
+    <div class="mt-2.5 pt-2.5 border-t border-slate-200/70 flex items-center justify-between gap-2">
+      <label for="plot-gaj-input" class="text-[11px] font-medium text-slate-600 flex items-center gap-1.5"><span>Plot size:</span>
+        <input id="plot-gaj-input" type="number" min="1" max="10000" value="100" class="w-16 px-2 py-1 text-xs font-semibold text-slate-800 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/40"/><span>gaj</span></label>
+      <div class="text-right"><div class="text-[10px] text-slate-400 leading-none">Est. value (mid)</div><div id="plot-est-cost" class="text-xs font-bold text-blue-700 mt-0.5"></div></div>
+    </div>
+    <p class="text-[10px] text-slate-400 mt-1.5">Sellers' asking prices from listings, Dec 2026. Deals usually close lower. Pin spots are approximate. 1 gaj = 9 sq ft.</p>
+  </div>
+  <div class="mt-3 pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
+    <span id="info-coords" class="text-xs font-mono text-slate-500 bg-slate-100 px-2.5 py-1 rounded-lg select-all">0, 0</span>
+    <div class="flex items-center gap-1.5">
+      <button id="copy-coords-btn" type="button" class="px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg">Copy</button>
+      <button id="recenter-marker-btn" type="button" class="px-2.5 py-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg">Center</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="fixed top-20 left-1/2 -translate-x-1/2 z-[1100] pointer-events-none opacity-0 transition-all duration-300">
+  <div id="toast-inner" class="px-4 py-2.5 rounded-xl shadow-lg text-xs font-medium text-white bg-slate-900/90 backdrop-blur-md"><span id="toast-message"></span></div>
+</div>
+
+<script>
+(function () {
+'use strict';
+const DEFAULT_COORDS = [27.8974, 78.0880];
+const TILE_LAYERS = {
+  streets: L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:19, attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}),
+  satellite: L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {maxZoom:19, attribution:'Tiles &copy; Esri'}),
+  dark: L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {maxZoom:19, attribution:'&copy; OpenStreetMap &copy; CARTO'}),
+  terrain: L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', {maxZoom:17, attribution:'&copy; OpenStreetMap, SRTM | &copy; OpenTopoMap'})
+};
+const map = L.map('map', {center: DEFAULT_COORDS, zoom: 13, zoomControl: false, layers: [TILE_LAYERS.streets]});
+let currentBaseLayer = TILE_LAYERS.streets;
+let activeMarker = null, userLocationMarker = null, userAccuracyCircle = null;
+let currentFocusedCoords = null, currentSelectedRateData = null;
+let showPropertyRates = true, searchDebounceTimer = null, toastTimer = null;
+
+// Asking prices per gaj from Dec 2026 listings (Square Yards, Housing.com, RealEstateIndia, 2bigha.ai, 1acre.in).
+// kind: 'plots' = plot listings, 'estimate' = per sq ft of all property x 9. thin = one or two listings only.
+// Positions are approximate locality centres.
+const ALIGARH_PROPERTY_RATES = [
+  {name:'Civil Lines', lat:27.9025, lng:78.0815, minRate:50000, maxRate:70000, kind:'plots', note:'Highest plot rates in the city, near AMU.'},
+  {name:'Marris Road', lat:27.8998, lng:78.0865, minRate:45000, maxRate:52000, kind:'estimate', note:'Central residential and commercial road.'},
+  {name:'Ramghat Road (inner)', lat:27.9020, lng:78.0975, minRate:40000, maxRate:50000, kind:'estimate', note:'Main road with shops and housing.'},
+  {name:'Sir Syed Nagar', lat:27.9150, lng:78.0950, minRate:30000, maxRate:44000, kind:'estimate', note:'Residential area north of the centre.'},
+  {name:'Jamalpur', lat:27.9250, lng:78.0740, minRate:18000, maxRate:40000, kind:'plots', note:'Wide spread depending on the lane.'},
+  {name:'Surendra Nagar', lat:27.8940, lng:78.0930, minRate:35000, maxRate:35000, kind:'plots', thin:true, note:'Central neighbourhood, few listings.'},
+  {name:'Swarna Jayanti Nagar', lat:27.9058, lng:78.1112, minRate:30000, maxRate:38000, kind:'plots', note:'Planned colony with parks and wide roads.'},
+  {name:'Quarsi', lat:27.9115, lng:78.1155, minRate:12000, maxRate:28000, kind:'plots', note:'Growing area near the Quarsi bypass.'},
+  {name:'Talanagri', lat:27.9240, lng:78.1310, minRate:8500, maxRate:8500, kind:'plots', note:'Cheapest belt in the city, industrial area.'},
+  {name:'Dodhpur', lat:27.9110, lng:78.0825, minRate:24750, maxRate:24750, kind:'estimate', thin:true, note:'Near AMU and Medical Road. Thin data.'},
+  {name:'Dhourra Mafi', lat:27.9210, lng:78.0920, minRate:15000, maxRate:34000, kind:'plots', note:'Budget area with AMU rental demand.'},
+  {name:'Anoopshahar Road', lat:27.9330, lng:78.0870, minRate:24000, maxRate:27000, kind:'plots', note:'Northern road out of the city.'},
+  {name:'Sasni Gate', lat:27.8755, lng:78.0750, minRate:26000, maxRate:38000, kind:'plots', note:'Older hub with mixed housing and markets.'},
+  {name:'Agra Road', lat:27.8615, lng:78.0735, minRate:27000, maxRate:34000, kind:'estimate', note:'South Aligarh corridor.'},
+  {name:'GT Road belt', lat:27.8780, lng:78.0985, minRate:29000, maxRate:36000, kind:'estimate', note:'Colonies along GT Road.'},
+  {name:'Sarsol', lat:27.8950, lng:78.0450, minRate:10400, maxRate:15000, kind:'plots', note:'Low-priced belt on the western edge.'}
+];
+ALIGARH_PROPERTY_RATES.forEach(l => l.avgRate = (l.minRate + l.maxRate) / 2);
+const propertyRateLayer = L.layerGroup().addTo(map);
+
+const $ = id => document.getElementById(id);
+const searchInput=$('search-input'), searchResults=$('search-results'), searchSpinner=$('search-spinner'), clearSearchBtn=$('clear-search-btn');
+const locateBtn=$('locate-btn'), locateIcon=$('locate-icon'), locateSpinner=$('locate-spinner');
+const layerToggleBtn=$('layer-toggle-btn'), layerMenu=$('layer-menu'), layerButtons=document.querySelectorAll('.layer-btn');
+const ratesToggleBtn=$('rates-toggle-btn'), rateLegend=$('rate-legend');
+const infoCard=$('info-card'), infoTitle=$('info-title'), infoAddress=$('info-address'), infoCoords=$('info-coords');
+const rateDetailsBox=$('rate-details-box'), rateLabel=$('rate-label'), rateTierBadge=$('rate-tier-badge'), rateRangeText=$('rate-range-text'), rateSqftText=$('rate-sqft-text'), rateSourceText=$('rate-source-text');
+const plotGajInput=$('plot-gaj-input'), plotEstCost=$('plot-est-cost');
+const toast=$('toast'), toastInner=$('toast-inner'), toastMessage=$('toast-message');
+
+// ---- Helpers that were missing ----
+function showToast(message, type) {
+  toastMessage.textContent = message;
+  toastInner.className = 'px-4 py-2.5 rounded-xl shadow-lg text-xs font-medium text-white backdrop-blur-md ' +
+    (type === 'error' ? 'bg-rose-600/95' : type === 'success' ? 'bg-emerald-600/95' : 'bg-slate-900/90');
+  toast.style.opacity = '1';
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { toast.style.opacity = '0'; }, 2600);
+}
+function createPinIcon() {
+  return L.divIcon({
+    className: 'custom-pin-icon',
+    html: '<svg width="30" height="40" viewBox="0 0 30 40"><path d="M15 0C6.7 0 0 6.7 0 15c0 11 15 25 15 25s15-14 15-25C30 6.7 23.3 0 15 0z" fill="#dc2626"/><circle cx="15" cy="15" r="6" fill="#fff"/></svg>',
+    iconSize: [30, 40], iconAnchor: [15, 40]
+  });
+}
+function createUserLocationIcon() {
+  return L.divIcon({
+    className: '',
+    html: '<div class="user-location-marker"><div class="user-location-pulse"></div><div class="user-location-dot"></div></div>',
+    iconSize: [20, 20], iconAnchor: [10, 10]
+  });
+}
+function renderCoordinateSuggestion(lat, lng) {
+  searchResults.innerHTML = '';
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'w-full text-left px-4 py-3 hover:bg-slate-50 text-xs';
+  btn.innerHTML = `<div class="font-semibold text-slate-800">Go to coordinates</div><div class="text-[11px] text-slate-500 font-mono mt-0.5">${lat.toFixed(5)}, ${lng.toFixed(5)}</div>`;
+  btn.addEventListener('click', () => {
+    searchResults.classList.add('hidden');
+    placeSearchMarker(lat, lng, 'Coordinates', 'Looking up address...', 15);
+    reverseGeocode(lat, lng, 'Coordinates');
+  });
+  searchResults.appendChild(btn);
+  searchResults.classList.remove('hidden');
+}
+function escapeHtml(str) { const d = document.createElement('div'); d.textContent = str; return d.innerHTML; }
+
+// ---- Info card and rates ----
+function showInfoCard(title, address, lat, lng, rateData = null) {
+  currentFocusedCoords = [lat, lng];
+  infoTitle.textContent = title || 'Pinned location';
+  infoAddress.textContent = address || 'Address unavailable';
+  infoCoords.textContent = `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+  const resolved = rateData || findNearestLocalityRate(lat, lng, 2.5);
+  if (resolved) renderRateDetails(resolved, !rateData);
+  else { currentSelectedRateData = null; rateDetailsBox.classList.add('hidden'); }
+  infoCard.classList.remove('hidden');
+}
+function getRateTier(avg) {
+  if (avg >= 45000) return {label:'Premium', color:'#e11d48', badgeClass:'bg-rose-100 text-rose-700'};
+  if (avg >= 28000) return {label:'Mid-range', color:'#d97706', badgeClass:'bg-amber-100 text-amber-700'};
+  return {label:'Budget', color:'#059669', badgeClass:'bg-emerald-100 text-emerald-700'};
+}
+const formatINR = n => '₹' + Math.round(n).toLocaleString('en-IN');
+function formatCompactINR(a) {
+  if (a >= 10000000) return '₹' + (a / 10000000).toFixed(2) + ' Cr';
+  if (a >= 100000) return '₹' + (a / 100000).toFixed(1) + ' Lac';
+  return formatINR(a);
+}
+function updatePlotCostEstimate() {
+  if (!currentSelectedRateData) return;
+  const gaj = Math.max(0, parseFloat(plotGajInput.value) || 0);
+  plotEstCost.textContent = formatCompactINR(gaj * currentSelectedRateData.avgRate);
+}
+function renderRateDetails(loc, isNearby) {
+  currentSelectedRateData = loc;
+  const tier = getRateTier(loc.avgRate);
+  rateLabel.textContent = isNearby ? `Nearest area: ${loc.name}` : 'Asking rate';
+  rateTierBadge.textContent = tier.label;
+  rateTierBadge.className = `text-[10px] font-semibold px-2 py-0.5 rounded-full ${tier.badgeClass}`;
+  rateRangeText.textContent = loc.minRate === loc.maxRate ? `${formatINR(loc.minRate)} / gaj` : `${formatINR(loc.minRate)} – ${formatINR(loc.maxRate)} / gaj`;
+  rateSqftText.textContent = `Avg ${formatINR(loc.avgRate / 9)} / sq ft`;
+  rateSourceText.textContent = (loc.kind === 'plots' ? 'From plot listings.' : 'Estimated from all property listings.') + (loc.thin ? ' Only one or two listings found.' : '');
+  updatePlotCostEstimate();
+  rateDetailsBox.classList.remove('hidden');
+}
+function getDistanceKm(a1, o1, a2, o2) {
+  const r = d => d * Math.PI / 180, R = 6371, dA = r(a2 - a1), dO = r(o2 - o1);
+  const a = Math.sin(dA / 2) ** 2 + Math.cos(r(a1)) * Math.cos(r(a2)) * Math.sin(dO / 2) ** 2;
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+function findNearestLocalityRate(lat, lng, maxKm) {
+  let best = null, min = Infinity;
+  for (const l of ALIGARH_PROPERTY_RATES) { const d = getDistanceKm(lat, lng, l.lat, l.lng); if (d < min) { min = d; best = l; } }
+  return min <= maxKm ? best : null;
+}
+function initPropertyRateLayer() {
+  propertyRateLayer.clearLayers();
+  ALIGARH_PROPERTY_RATES.forEach(loc => {
+    const tier = getRateTier(loc.avgRate);
+    L.circle([loc.lat, loc.lng], {radius: 420, color: tier.color, weight: 1, opacity: .45, fillColor: tier.color, fillOpacity: .12, interactive: false}).addTo(propertyRateLayer);
+    const icon = L.divIcon({
+      html: `<div class="rate-pill-marker${loc.thin ? ' thin' : ''}" style="background-color:${tier.color}">₹${Math.round(loc.avgRate / 1000)}k</div>`,
+      className: '', iconSize: [0, 0], iconAnchor: [0, 0]
+    });
+    const m = L.marker([loc.lat, loc.lng], {icon}).addTo(propertyRateLayer);
+    m.on('click', e => {
+      L.DomEvent.stopPropagation(e);
+      if (activeMarker) { map.removeLayer(activeMarker); activeMarker = null; }
+      map.flyTo([loc.lat, loc.lng], Math.max(map.getZoom(), 14), {duration: .9});
+      showInfoCard(`${loc.name}, Aligarh`, loc.note, loc.lat, loc.lng, loc);
+    });
+  });
+}
+function placeSearchMarker(lat, lng, title, address, zoom = 15) {
+  if (activeMarker) map.removeLayer(activeMarker);
+  activeMarker = L.marker([lat, lng], {icon: createPinIcon()}).addTo(map);
+  map.flyTo([lat, lng], zoom, {duration: 1.1});
+  showInfoCard(title, address, lat, lng);
+}
+
+// ---- Search (OpenStreetMap Nominatim, limited to around Aligarh) ----
+function parseCoordinateQuery(q) {
+  const m = q.trim().match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
+  if (!m) return null;
+  const lat = parseFloat(m[1]), lng = parseFloat(m[2]);
+  return (lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180) ? {lat, lng} : null;
+}
+async function performSearch(query) {
+  const q = query.trim();
+  if (!q) { searchResults.classList.add('hidden'); return; }
+  const c = parseCoordinateQuery(q);
+  if (c) { renderCoordinateSuggestion(c.lat, c.lng); return; }
+  const lower = q.toLowerCase();
+  const local = ALIGARH_PROPERTY_RATES.filter(l => l.name.toLowerCase().includes(lower));
+  searchSpinner.classList.remove('hidden');
+  try {
+    const url = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(q)}&limit=6&viewbox=77.85,28.10,78.35,27.70&bounded=0`;
+    const res = await fetch(url, {headers: {'Accept': 'application/json'}});
+    if (!res.ok) throw new Error('Search failed');
+    renderSearchResults(await res.json(), local);
+  } catch (err) {
+    if (local.length) renderSearchResults([], local);
+    else { searchResults.innerHTML = '<div class="p-3.5 text-xs text-rose-500 text-center">Search isn\'t working right now. Try again.</div>'; searchResults.classList.remove('hidden'); }
+  } finally { searchSpinner.classList.add('hidden'); }
+}
+function renderSearchResults(results, local) {
+  searchResults.innerHTML = '';
+  if (!results.length && !local.length) {
+    searchResults.innerHTML = '<div class="p-4 text-xs text-slate-500 text-center">No matching places found.</div>';
+    searchResults.classList.remove('hidden'); return;
+  }
+  local.forEach(loc => {
+    const tier = getRateTier(loc.avgRate);
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'w-full text-left px-4 py-3 bg-emerald-50/40 hover:bg-emerald-50 flex items-center justify-between gap-3';
+    b.innerHTML = `<div class="min-w-0"><div class="text-xs font-semibold text-slate-900 truncate">${escapeHtml(loc.name)}, Aligarh</div><div class="text-[11px] text-slate-500 truncate mt-0.5">${formatINR(loc.minRate)} – ${formatINR(loc.maxRate)} / gaj</div></div><span class="shrink-0 text-[10px] font-bold px-2 py-0.5 rounded-full text-white" style="background-color:${tier.color}">₹${Math.round(loc.avgRate / 1000)}k</span>`;
+    b.addEventListener('click', () => {
+      searchInput.value = loc.name; clearSearchBtn.classList.remove('hidden'); searchResults.classList.add('hidden');
+      if (!showPropertyRates) ratesToggleBtn.click();
+      map.flyTo([loc.lat, loc.lng], 15, {duration: 1});
+      showInfoCard(`${loc.name}, Aligarh`, loc.note, loc.lat, loc.lng, loc);
+    });
+    searchResults.appendChild(b);
+  });
+  results.forEach(p => {
+    const lat = parseFloat(p.lat), lng = parseFloat(p.lon);
+    const name = p.name || p.display_name.split(',')[0];
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'w-full text-left px-4 py-3 hover:bg-slate-50 flex items-start gap-3';
+    b.innerHTML = `<svg class="w-4 h-4 text-slate-400 shrink-0 mt-0.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 21s-6-5.686-6-10a6 6 0 1112 0c0 4.314-6 10-6 10z"/><circle cx="12" cy="11" r="2"/></svg><div class="min-w-0"><div class="text-xs font-semibold text-slate-800 truncate">${escapeHtml(name)}</div><div class="text-[11px] text-slate-500 truncate mt-0.5">${escapeHtml(p.display_name)}</div></div>`;
+    b.addEventListener('click', () => {
+      searchInput.value = name; clearSearchBtn.classList.remove('hidden'); searchResults.classList.add('hidden');
+      placeSearchMarker(lat, lng, name, p.display_name, 15);
+    });
+    searchResults.appendChild(b);
+  });
+  searchResults.classList.remove('hidden');
+}
+async function reverseGeocode(lat, lng, fallback = 'Pinned location') {
+  try {
+    const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}`, {headers: {'Accept': 'application/json'}});
+    if (!res.ok) throw new Error();
+    const d = await res.json();
+    if (d && d.display_name) {
+      const t = d.name || d.address?.road || d.address?.suburb || d.address?.city || fallback;
+      showInfoCard(t, d.display_name, lat, lng);
+    } else showInfoCard(fallback, 'No street address for this point.', lat, lng);
+  } catch { showInfoCard(fallback, 'Could not load the address.', lat, lng); }
+}
+
+// ---- Current location ----
+function resetLocateButton() { locateIcon.classList.remove('hidden'); locateSpinner.classList.add('hidden'); locateBtn.disabled = false; }
+function locateUser() {
+  if (!navigator.geolocation) { showToast('This browser can\'t share location.', 'error'); return; }
+  locateIcon.classList.add('hidden'); locateSpinner.classList.remove('hidden'); locateBtn.disabled = true;
+  navigator.geolocation.getCurrentPosition(pos => {
+    const {latitude: la, longitude: lo, accuracy} = pos.coords;
+    if (userLocationMarker) map.removeLayer(userLocationMarker);
+    if (userAccuracyCircle) map.removeLayer(userAccuracyCircle);
+    userAccuracyCircle = L.circle([la, lo], {radius: Math.min(accuracy, 2000), color: '#2563eb', weight: 1.5, fillColor: '#3b82f6', fillOpacity: .12, interactive: false}).addTo(map);
+    userLocationMarker = L.marker([la, lo], {icon: createUserLocationIcon(), zIndexOffset: 1000}).addTo(map);
+    map.flyTo([la, lo], 16, {duration: 1.2});
+    showInfoCard('Your location', `Accurate to about ${Math.round(accuracy)} m. Loading address...`, la, lo);
+    reverseGeocode(la, lo, 'Your location');
+    showToast('Found your location', 'success');
+    resetLocateButton();
+  }, err => {
+    const msg = err.code === err.PERMISSION_DENIED ? 'Location is blocked. Allow it for this site in Safari settings.' :
+      err.code === err.TIMEOUT ? 'Finding your location took too long.' : 'Your location isn\'t available.';
+    showToast(msg, 'error'); resetLocateButton();
+  }, {enableHighAccuracy: true, timeout: 10000, maximumAge: 0});
+}
+
+// ---- Events ----
+searchInput.addEventListener('input', e => {
+  const v = e.target.value;
+  clearSearchBtn.classList.toggle('hidden', !v.trim());
+  if (!v.trim()) searchResults.classList.add('hidden');
+  clearTimeout(searchDebounceTimer);
+  searchDebounceTimer = setTimeout(() => performSearch(v), 400);
+});
+searchInput.addEventListener('keydown', e => {
+  if (e.key === 'Enter') { e.preventDefault(); clearTimeout(searchDebounceTimer); performSearch(searchInput.value); }
+  else if (e.key === 'Escape') { searchResults.classList.add('hidden'); searchInput.blur(); }
+});
+clearSearchBtn.addEventListener('click', () => { searchInput.value = ''; clearSearchBtn.classList.add('hidden'); searchResults.classList.add('hidden'); searchInput.focus(); });
+document.addEventListener('click', e => {
+  if (!e.target.closest('#search-input') && !e.target.closest('#search-results')) searchResults.classList.add('hidden');
+  if (!e.target.closest('#layer-toggle-btn') && !e.target.closest('#layer-menu')) layerMenu.classList.add('hidden');
+});
+map.on('click', e => {
+  const {lat, lng} = e.latlng;
+  searchResults.classList.add('hidden'); layerMenu.classList.add('hidden');
+  placeSearchMarker(lat, lng, 'Pinned location', 'Looking up address...', Math.max(map.getZoom(), 14));
+  reverseGeocode(lat, lng, 'Pinned location');
+});
+$('zoom-in-btn').addEventListener('click', () => map.zoomIn());
+$('zoom-out-btn').addEventListener('click', () => map.zoomOut());
+locateBtn.addEventListener('click', locateUser);
+layerToggleBtn.addEventListener('click', e => { e.stopPropagation(); layerMenu.classList.toggle('hidden'); });
+ratesToggleBtn.addEventListener('click', () => {
+  showPropertyRates = !showPropertyRates;
+  const on = ['bg-emerald-600', 'hover:bg-emerald-700', 'text-white', 'border-emerald-500/40'];
+  const off = ['bg-white/95', 'text-slate-700', 'border-slate-200/80', 'hover:bg-slate-50'];
+  if (showPropertyRates) {
+    propertyRateLayer.addTo(map); ratesToggleBtn.classList.remove(...off); ratesToggleBtn.classList.add(...on);
+    rateLegend.classList.add('sm:flex'); showToast('Rates shown', 'success');
+  } else {
+    map.removeLayer(propertyRateLayer); ratesToggleBtn.classList.add(...off); ratesToggleBtn.classList.remove(...on);
+    rateLegend.classList.remove('sm:flex'); showToast('Rates hidden');
+  }
+});
+plotGajInput.addEventListener('input', updatePlotCostEstimate);
+layerButtons.forEach(btn => btn.addEventListener('click', () => {
+  const next = TILE_LAYERS[btn.dataset.layer];
+  if (next && next !== currentBaseLayer) {
+    map.removeLayer(currentBaseLayer); next.addTo(map); currentBaseLayer = next;
+    layerButtons.forEach(b => {
+      const dot = b.querySelector('.indicator'), act = b === btn;
+      b.classList.toggle('bg-blue-50', act); b.classList.toggle('text-blue-700', act);
+      b.classList.toggle('text-slate-700', !act); b.classList.toggle('hover:bg-slate-100', !act);
+      dot.classList.toggle('bg-blue-600', act); dot.classList.toggle('bg-transparent', !act);
+    });
+  }
+  layerMenu.classList.add('hidden');
+}));
+$('close-info-btn').addEventListener('click', () => { infoCard.classList.add('hidden'); if (activeMarker) { map.removeLayer(activeMarker); activeMarker = null; } });
+$('recenter-marker-btn').addEventListener('click', () => { if (currentFocusedCoords) map.flyTo(currentFocusedCoords, 16, {duration: .9}); });
+$('copy-coords-btn').addEventListener('click', async () => {
+  if (!currentFocusedCoords) return;
+  const text = `${currentFocusedCoords[0].toFixed(5)}, ${currentFocusedCoords[1].toFixed(5)}`;
+  try { await navigator.clipboard.writeText(text); showToast('Coordinates copied', 'success'); }
+  catch {
+    const t = document.createElement('textarea'); t.value = text; t.style.position = 'fixed'; t.style.opacity = '0';
+    document.body.appendChild(t); t.select();
+    const ok = document.execCommand('copy'); document.body.removeChild(t);
+    showToast(ok ? 'Coordinates copied' : 'Could not copy', ok ? 'success' : 'error');
+  }
+});
+initPropertyRateLayer();
+})();
+</script>
+</body>
+</html>
