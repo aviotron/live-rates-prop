@@ -24,16 +24,16 @@ export async function research({ lat, lng, place, model: requestedModel, today, 
     tools: [{
       type: "web_search_20260318",
       name: "web_search",
-      // 8, up from 6: the extra searches go to the district's circle rate list.
-      max_uses: 8,
+      // No real limit on searches: this is only a ceiling against a runaway loop.
+      max_uses: 25,
       user_location: { type: "approximate", country: "IN", timezone: "Asia/Kolkata" },
     }, {
-      // Lets the model open a circle rate PDF or page that came up in search
-      // (it can only fetch URLs already in the conversation). Capped so one big
-      // PDF can't run up the bill.
+      // Lets the model open listing pages and circle rate PDFs that came up in search
+      // (it can only fetch URLs already in the conversation). Each page is capped so
+      // one huge PDF can't run up the bill.
       type: "web_fetch_20260318",
       name: "web_fetch",
-      max_uses: 2,
+      max_uses: 10,
       max_content_tokens: 30000,
     }],
   };

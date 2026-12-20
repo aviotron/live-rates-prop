@@ -123,7 +123,7 @@ test("prompt asks for circle rates, dates and confidence and forbids guessing", 
   assert.match(SYSTEM_PROMPT, /Never estimate, convert, average or guess a circle rate/);
 });
 
-test("anthropic provider sends 8 searches and a capped web fetch, and keeps fetched URLs", async () => {
+test("anthropic provider sends web search and a capped web fetch, and keeps fetched URLs", async () => {
   const requests = [];
   const client = { beta: { messages: { create: async (p) => { requests.push(p); return {
     stop_reason: "end_turn", model: "claude-opus-5-5",
@@ -134,9 +134,9 @@ test("anthropic provider sends 8 searches and a capped web fetch, and keeps fetc
   const out = await research({ lat: 27.9, lng: 78.08, today: "2026-12-20" }, { ANTHROPIC_API_KEY: "k" }, client);
   const tools = requests[0].tools;
   assert.equal(tools[0].type, "web_search_20260318");
-  assert.equal(tools[0].max_uses, 8);
+  assert.equal(tools[0].max_uses, 25);
   assert.equal(tools[1].type, "web_fetch_20260318");
-  assert.equal(tools[1].max_uses, 2);
+  assert.equal(tools[1].max_uses, 10);
   assert.equal(tools[1].max_content_tokens, 30000);
   assert.match(requests[0].messages[0].content, /Today is 2026-12-20/);
   assert.ok(out.seenUrls.has(GOV));
@@ -262,4 +262,25 @@ test("confidence is low for flat-price estimates and suspiciously tight ranges; 
   const p = userPrompt({ lat: 28.7, lng: 77.1, today: "2026-12-20", focus: { lat: 28.70684, lng: 77.126, place: "Sector 8, Rohini" } });
   assert.match(p, /user pinned latitude 28\.70684, longitude 77\.126 \(Sector 8, Rohini\)/);
   assert.match(SYSTEM_PROMPT, /builder floors/);
+});
+
+test("no daily limit unless DAILY_LOOKUP_LIMIT is set; searches have only a high ceiling", async () => {
+  const store = memoryStore();
+  const env = { APP_PASSWORD: ENV.APP_PASSWORD, ANTHROPIC_API_KEY: "k" };
+  const fetchImpl = async () => new Response(null, { status: 202 });
+  const key = await getSigningKey(ENV);
+  const cookie = `${SESSION_COOKIE}=${await createSessionValue(key)}`;
+  const statuses = [];
+  let last = null;
+  for (let i = 0; i < 25; i++) {
+    const r = await handleRates(new Request("https://example.netlify.app/api/rates", { method: "POST", headers: { cookie, "content-type": "application/json" }, body: JSON.stringify({ lat: 10 + i, lng: 78 }) }), { env, store, fetchImpl });
+    statuses.push(r.status); last = await r.json();
+  }
+  assert.ok(statuses.every(s => s === 202), "25 lookups in a day all start");
+  assert.equal(last.remaining, null);
+  const requests = [];
+  const client = { beta: { messages: { create: async (p) => { requests.push(p); return { stop_reason: "end_turn", content: [] }; } } } };
+  await research({ lat: 1, lng: 2 }, { ANTHROPIC_API_KEY: "k" }, client);
+  assert.equal(requests[0].tools[0].max_uses, 25);
+  assert.equal(requests[0].tools[1].max_uses, 10);
 });

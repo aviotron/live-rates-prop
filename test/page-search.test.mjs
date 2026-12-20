@@ -125,7 +125,7 @@ test("page search: rate areas at once, Photon near the map, races, fallbacks, En
 test("pinned spot: a neighbour's rate is labelled as such, and the spot can be looked up", { timeout: 30000 }, async () => {
   const PIN = { lat: 28.70684, lng: 77.126 };
   const S14 = { name: "Sector 14 Rohini", lat: 28.7195, lng: 77.1335, minRate: 165600, maxRate: 166500, kind: "estimate", thin: false, confidence: "low", sources: ["https://www.99acres.com/a"], circleRate: null, circleNote: "" };
-  const S8 = { name: "Sector 8, Rohini", lat: 28.7075, lng: 77.1262, minRate: 280000, maxRate: 350000, kind: "plots", thin: false, confidence: "medium", listedAt: "2026-12", sources: ["https://www.99acres.com/b"], circleRate: null, circleNote: "Not found" };
+  const S8 = { name: "Sector 8, Rohini", lat: 28.7075, lng: 77.1262, minRate: 280000, maxRate: 350000, kind: "plots", thin: false, confidence: "medium", listedAt: "2026-12", sources: ["https://www.99acres.com/b"], circleRate: { minPerGaj: 100000, maxPerGaj: 120000, unit: "gaj", original: { min: 100000, max: 120000, unit: "sqyd" }, effective: "2023", source: "https://dm-north.delhi.gov.in/circle-rates", official: true }, circleNote: "" };
   const ready = areas => ({ status: "ready", version: 2, requestedModel: "claude-opus-5-5", fetchedAt: Date.now(), live: true, remaining: 5, spots: [], areas });
   let looked = false, postBody = null;
   const server = async (u, opts = {}) => {
@@ -149,7 +149,11 @@ test("pinned spot: a neighbour's rate is labelled as such, and the spot can be l
     assert.match(p.$("rate-label").textContent, /^Not this spot · Sector 14 Rohini, 1\.\d km away$/);
     assert.match(p.$("rate-source-text").textContent, /neighbouring area's rate, not this spot's/);
     assert.match(p.$("rate-source-text").textContent, /Not a land rate/);
-    assert.equal(p.$("plot-cost-row").classList.contains("hidden"), true, "no plot value from a neighbour's rate");
+    assert.equal(p.$("plot-cost-row").classList.contains("hidden"), false, "the 100 gaj value shows, labelled as the neighbour's");
+    assert.equal(p.$("plot-est-label").textContent, "Est. at Sector 14 Rohini's rate");
+    assert.equal(p.$("plot-gaj-input").value, "100");
+    assert.equal(p.$("plot-est-cost").textContent, "₹1.66 Cr");
+    assert.equal(p.$("plot-circle-line").classList.contains("hidden"), true, "no circle value without a circle rate");
     const btn = p.$("info-get-rates-btn");
     assert.equal(btn.classList.contains("hidden"), false);
     assert.equal(btn.textContent, "Get rates for this spot");
@@ -160,6 +164,13 @@ test("pinned spot: a neighbour's rate is labelled as such, and the spot can be l
     assert.equal(p.$("rate-label").textContent, "Asking rate · Sector 8, Rohini");
     assert.match(p.$("rate-range-text").textContent, /2,80,000/);
     assert.equal(p.$("plot-cost-row").classList.contains("hidden"), false);
+    assert.equal(p.$("plot-est-label").textContent, "Est. value (mid)");
+    assert.equal(p.$("plot-est-cost").textContent, "₹3.15 Cr");
+    assert.equal(p.$("plot-circle-line").classList.contains("hidden"), false);
+    assert.equal(p.$("plot-circle-cost").textContent, "₹1.10 Cr");
+    p.$("plot-gaj-input").value = "200"; p.$("plot-gaj-input").dispatchEvent(new p.w.Event("input"));
+    assert.equal(p.$("plot-est-cost").textContent, "₹6.30 Cr");
+    assert.equal(p.$("plot-circle-cost").textContent, "₹2.20 Cr");
     assert.equal(p.$("info-get-rates-btn").classList.contains("hidden"), true);
   } finally { p.close(); }
 });

@@ -66,7 +66,7 @@ test("OpenRouter request: web plugin, system prompt, capped max_tokens, citation
   assert.equal(url, "https://openrouter.ai/api/v1/chat/completions");
   assert.equal(init.headers.authorization, "Bearer sk-or-test-not-real");
   assert.equal(body.model, "google/gemini-2.5-pro");
-  assert.deepEqual(body.plugins, [{ id: "web", max_results: 10 }]);
+  assert.deepEqual(body.plugins, [{ id: "web", max_results: 25 }]);
   assert.equal(body.max_tokens, 4096);
   assert.equal(body.messages[0].role, "system");
   assert.match(body.messages[1].content, /Today is 2026-12-20/);

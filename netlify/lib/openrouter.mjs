@@ -7,7 +7,7 @@ export const PREFIX = "openrouter:";
 export const API = "https://openrouter.ai/api/v1";
 export const LIST_KEY = "models/openrouter";
 export const LIST_HOURS = 24;
-export const WEB_RESULTS = 10; // search results the web plugin adds per lookup
+export const WEB_RESULTS = 25; // search results the web plugin adds per lookup (its ceiling, not a target)
 
 export const isOpenRouterModel = m => typeof m === "string" && m.startsWith(PREFIX) && m.length > PREFIX.length && m.length < 160;
 export const orId = m => m.slice(PREFIX.length);

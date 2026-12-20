@@ -49,10 +49,12 @@ export async function handleRates(req, { env, store, now = Date.now(), fetchImpl
 
   const providers = { anthropic: Boolean(env.ANTHROPIC_API_KEY), openrouter: Boolean(env.OPENROUTER_API_KEY) };
   const live = providers.anthropic || providers.openrouter;
-  const limit = Math.max(0, parseInt(env.DAILY_LOOKUP_LIMIT || "20", 10) || 0);
+  // No daily limit unless DAILY_LOOKUP_LIMIT is set. Lookups are still counted per day.
+  const limitSet = env.DAILY_LOOKUP_LIMIT !== undefined && String(env.DAILY_LOOKUP_LIMIT).trim() !== "";
+  const limit = limitSet ? Math.max(0, parseInt(env.DAILY_LOOKUP_LIMIT, 10) || 0) : Infinity;
   const usageKey = `usage/${todayKey(now)}`;
   const usage = (await store.get(usageKey, { type: "json", consistency: "strong" })) || { count: 0 };
-  const remaining = Math.max(0, limit - usage.count);
+  const remaining = limitSet ? Math.max(0, limit - usage.count) : null; // null = no limit
 
   const entry = await store.get(key, { type: "json", consistency: "strong" });
   const fresh = entry?.status === "done" && now - entry.fetchedAt < CACHE_DAYS * 86400e3;
@@ -76,11 +78,11 @@ export async function handleRates(req, { env, store, now = Date.now(), fetchImpl
 
   if (req.method === "GET") return json({ status: "none", cell, live, providers, remaining });
 
-  if (!live) return json({ status: "disabled", cell, live, providers, remaining: 0, message: "Live lookups are off: no API key is set." });
+  if (!live) return json({ status: "disabled", cell, live, providers, remaining, message: "Live lookups are off: no API key is set." });
   if (!isOpenRouterModel(model) && !providers.anthropic) {
     return json({ status: "disabled", cell, live, providers, remaining, message: "Anthropic lookups are off: no Anthropic key is set. Pick an OpenRouter model instead." });
   }
-  if (remaining <= 0) {
+  if (limitSet && remaining <= 0) {
     return json({ status: "limit", cell, live, providers, remaining: 0, message: `Today's limit of ${limit} new lookups is used up.` }, 429);
   }
   await store.setJSON(usageKey, { count: usage.count + 1 });
@@ -98,9 +100,9 @@ export async function handleRates(req, { env, store, now = Date.now(), fetchImpl
   } catch (err) {
     console.error("could not start rates worker", err);
     await store.setJSON(key, fresh ? entry : { status: "error", at: now, message: "Could not start the lookup." });
-    return json({ status: "error", cell, message: "Could not start the lookup.", live, providers, remaining: remaining - 1 }, 502);
+    return json({ status: "error", cell, message: "Could not start the lookup.", live, providers, remaining: limitSet ? remaining - 1 : null }, 502);
   }
-  return json({ status: "pending", cell, startedAt: now, live, providers, remaining: remaining - 1 }, 202);
+  return json({ status: "pending", cell, startedAt: now, live, providers, remaining: limitSet ? remaining - 1 : null }, 202);
 }
 
 export default async (req) => handleRates(req, { env: process.env, store: getStore("rates") });
