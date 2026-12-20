@@ -5,12 +5,11 @@ import { getStore } from "@netlify/blobs";
 import { getSigningKey, workerToken, safeEqual } from "../lib/auth.mjs";
 import { parseCell, extractJson, validateResult, mergeAreas, MODELS, DATA_VERSION, MAX_SPOTS_PER_CELL, todayKey } from "../lib/rates-core.mjs";
 import * as anthropicProvider from "../lib/llm-anthropic.mjs";
+import * as openrouterProvider from "../lib/openrouter.mjs";
 
-export function getProvider(env) {
-  switch ((env.LLM_PROVIDER || "anthropic").toLowerCase()) {
-    case "anthropic": return anthropicProvider;
-    default: throw new Error(`Unknown LLM_PROVIDER ${env.LLM_PROVIDER}`);
-  }
+// The model id picks the provider: "openrouter:..." goes to OpenRouter, the rest to Anthropic.
+export function getProvider(env, model) {
+  return openrouterProvider.isOpenRouterModel(model) ? openrouterProvider : anthropicProvider;
 }
 
 async function placeName(lat, lng, fetchImpl, zoom = 14) {
@@ -25,12 +24,12 @@ async function placeName(lat, lng, fetchImpl, zoom = 14) {
   } catch { return ""; }
 }
 
-export async function handleWorker(req, { env, store, now = () => Date.now(), fetchImpl = fetch, provider = null, client = null }) {
+export async function handleWorker(req, { env, store, now = () => Date.now(), fetchImpl = fetch, provider = null, client = null, orFetch = fetch }) {
   let body;
   try { body = await req.json(); } catch { return new Response(null, { status: 400 }); }
   const cell = body?.cell, center = parseCell(cell), model = body?.model;
   const signingKey = await getSigningKey(env);
-  if (!center || !MODELS[model] || !signingKey || !safeEqual(String(body?.token || ""), await workerToken(signingKey, cell, model))) {
+  if (!center || !(MODELS[model] || openrouterProvider.isOpenRouterModel(model)) || !signingKey || !safeEqual(String(body?.token || ""), await workerToken(signingKey, cell, model))) {
     return new Response(null, { status: 403 });
   }
   const key = `cell/${cell}`;
@@ -40,8 +39,14 @@ export async function handleWorker(req, { env, store, now = () => Date.now(), fe
     // A pinned spot: name its neighbourhood (zoom 17) so the model looks that locality up first.
     const spot = pending?.spot && Number.isFinite(pending.spot.lat) ? pending.spot : null;
     const focus = spot ? { lat: spot.lat, lng: spot.lng, place: (await placeName(spot.lat, spot.lng, fetchImpl, 17)) || spot.name || "" } : null;
-    const p = provider ?? getProvider(env);
-    const { text, seenUrls, model: usedModel } = await p.research({ ...center, place, model, today: todayKey(now()), focus }, env, client);
+    const p = provider ?? getProvider(env, model);
+    const isOR = openrouterProvider.isOpenRouterModel(model);
+    let orModel = null;
+    if (isOR) {
+      const list = await openrouterProvider.getModelList(store, { fetchImpl: orFetch, now: now() }).catch(() => []);
+      orModel = list.find(m => m.id === openrouterProvider.orId(model)) || null;
+    }
+    const { text, seenUrls, model: usedModel } = await p.research({ ...center, place, model, today: todayKey(now()), focus, maxOut: orModel?.maxOut }, env, isOR ? orFetch : client);
     const raw = extractJson(text);
     if (!raw) throw new Error("could not read the model's answer");
     const data = validateResult(raw, center, seenUrls, now());
@@ -55,7 +60,7 @@ export async function handleWorker(req, { env, store, now = () => Date.now(), fe
       fetchedAt: now(),
       requestedModel: model,
       spots,
-      data: { version: DATA_VERSION, center, place, model: usedModel || model, modelName: MODELS[usedModel] || MODELS[model], summary: data.summary, areas },
+      data: { version: DATA_VERSION, center, place, model: usedModel || model, modelName: MODELS[usedModel] || MODELS[model] || orModel?.name || usedModel, provider: isOR ? "openrouter" : "anthropic", summary: data.summary, areas },
     });
   } catch (err) {
     console.error("rates lookup failed", cell, err);

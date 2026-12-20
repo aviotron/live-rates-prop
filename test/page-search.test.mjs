@@ -163,3 +163,51 @@ test("pinned spot: a neighbour's rate is labelled as such, and the spot can be l
     assert.equal(p.$("info-get-rates-btn").classList.contains("hidden"), true);
   } finally { p.close(); }
 });
+
+test("model picker: OpenRouter appears when its key is set; browse, search, pick, remembered, used for lookups", { timeout: 30000 }, async () => {
+  const OR = [
+    { id: "google/gemini-2.5-pro", name: "Google: Gemini 2.5 Pro", in: 1.25, out: 10, context: 1048576, tools: true, created: 3 },
+    { id: "meta-llama/llama-3.3-70b-instruct:free", name: "Llama 3.3 70B (free)", in: 0, out: 0, context: 131072, tools: false, created: 2 },
+    { id: "openai/gpt-5", name: "OpenAI: GPT-5", in: 1.25, out: 10, context: 400000, tools: true, created: 4 },
+  ];
+  let postBody = null;
+  const server = async (u, opts = {}) => {
+    if (u.startsWith("/api/models")) return ok({ providers: { anthropic: true, openrouter: true }, openrouter: OR });
+    if (u.startsWith("/api/rates")) {
+      if (opts.method === "POST") { postBody = JSON.parse(opts.body); return ok({ status: "pending", live: true, providers: { anthropic: true, openrouter: true }, remaining: 4 }); }
+      return ok({ status: "none", live: true, providers: { anthropic: true, openrouter: true }, remaining: 5 });
+    }
+    return { ok: false, status: 500, json: async () => ({}) };
+  };
+  const p = loadPage(server);
+  try {
+    await sleep(900);
+    const sel = p.$("model-select"), group = p.$("or-group");
+    assert.equal(group.hidden, false, "OpenRouter shows once the server says it has a key");
+    sel.value = "__or_browse"; sel.dispatchEvent(new p.w.Event("change", { bubbles: true }));
+    await sleep(200);
+    assert.equal(p.$("or-picker").classList.contains("hidden"), false);
+    assert.equal(sel.value, "claude-opus-5-5", "the menu goes back to the current model while browsing");
+    const names = () => [...p.$("or-list").querySelectorAll("button")].map(b => b.textContent);
+    assert.match(names()[0], /GPT-5/, "newest first");
+    p.$("or-sort").value = "cheap"; p.$("or-sort").dispatchEvent(new p.w.Event("change"));
+    assert.match(names()[0], /Llama.*free\s*\/\s*free/);
+    p.$("or-tools").checked = true; p.$("or-tools").dispatchEvent(new p.w.Event("change"));
+    assert.equal(names().length, 2);
+    p.$("or-search").value = "gemini"; p.$("or-search").dispatchEvent(new p.w.Event("input"));
+    assert.equal(names().length, 1);
+    assert.match(names()[0], /\$1\.25 \/ \$10/);
+    p.$("or-list").querySelector("button").click();
+    await sleep(50);
+    assert.equal(p.$("or-picker").classList.contains("hidden"), true);
+    assert.equal(sel.value, "openrouter:google/gemini-2.5-pro");
+    assert.equal(sel.selectedOptions[0].textContent, "Google: Gemini 2.5 Pro");
+    assert.equal(p.w.localStorage.getItem("rates-model"), "openrouter:google/gemini-2.5-pro");
+    assert.match(p.w.localStorage.getItem("rates-or-recent"), /gemini-2\.5-pro/);
+    // A lookup now sends the OpenRouter model.
+    const btn = p.$("get-rates-btn");
+    assert.equal(btn.classList.contains("hidden"), false);
+    btn.click(); await sleep(100);
+    assert.equal(postBody.model, "openrouter:google/gemini-2.5-pro");
+  } finally { p.close(); }
+});

@@ -51,10 +51,15 @@ body{font-family:'Inter',sans-serif;overflow:hidden}
       </button>
       <label class="inline-flex items-center gap-1 bg-white/95 backdrop-blur-md shadow-md rounded-full border border-slate-200/80 pl-3 pr-1 py-0.5 text-[11px] font-medium text-slate-500">
         <span>Model</span>
-        <select id="model-select" title="Model used for new lookups" class="bg-transparent text-[12px] font-semibold text-slate-800 py-1 pr-1 focus:outline-none">
-          <option value="claude-opus-5-5">Opus 5.5 · most thorough</option>
-          <option value="claude-sonnet-5-5">Sonnet 5.5 · about half the cost</option>
-          <option value="claude-haiku-5-5">Haiku 5.5 · cheapest</option>
+        <select id="model-select" title="Model used for new lookups" class="max-w-[13rem] bg-transparent text-[12px] font-semibold text-slate-800 py-1 pr-1 focus:outline-none">
+          <optgroup id="anthropic-group" label="Anthropic">
+            <option value="claude-opus-5-5">Opus 5.5 · most thorough</option>
+            <option value="claude-sonnet-5-5">Sonnet 5.5 · about half the cost</option>
+            <option value="claude-haiku-5-5">Haiku 5.5 · cheapest</option>
+          </optgroup>
+          <optgroup id="or-group" label="OpenRouter" hidden disabled>
+            <option value="__or_browse">Browse all OpenRouter models…</option>
+          </optgroup>
         </select>
       </label>
     </div>
@@ -139,6 +144,30 @@ body{font-family:'Inter',sans-serif;overflow:hidden}
   </div>
 </div>
 
+<div id="or-picker" class="hidden fixed inset-0 z-[1200] bg-slate-900/40 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4" role="dialog" aria-modal="true" aria-labelledby="or-picker-title">
+  <div class="w-full sm:max-w-lg max-h-[85vh] bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl flex flex-col">
+    <div class="p-4 pb-2 border-b border-slate-100">
+      <div class="flex items-center justify-between gap-2">
+        <h3 id="or-picker-title" class="text-sm font-semibold text-slate-900">OpenRouter models</h3>
+        <button id="or-close" type="button" title="Close" class="p-1 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-lg"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" d="M6 18L18 6M6 6l12 12"/></svg></button>
+      </div>
+      <p class="text-[11px] text-slate-500 mt-1">Every model searches the web through OpenRouter's search plugin, which OpenRouter bills per result on top of tokens. Prices are per million tokens, input / output.</p>
+      <div class="mt-2 flex items-center gap-2">
+        <input id="or-search" type="search" placeholder="Search models, e.g. gemini, gpt, llama" autocomplete="off" class="flex-1 min-w-0 px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/40"/>
+        <select id="or-sort" title="Sort" class="text-xs bg-slate-50 border border-slate-200 rounded-lg px-2 py-2">
+          <option value="new">Newest</option>
+          <option value="cheap">Cheapest</option>
+          <option value="name">Name</option>
+          <option value="context">Longest context</option>
+        </select>
+      </div>
+      <label class="mt-2 inline-flex items-center gap-1.5 text-[11px] text-slate-600"><input id="or-tools" type="checkbox" class="rounded"/> Only models with tool use (often better at following the JSON format)</label>
+    </div>
+    <div id="or-list" class="flex-1 overflow-y-auto custom-scrollbar divide-y divide-slate-100"></div>
+    <div id="or-count" class="px-4 py-2 text-[10px] text-slate-400 border-t border-slate-100"></div>
+  </div>
+</div>
+
 <div id="toast" class="fixed top-20 left-1/2 -translate-x-1/2 z-[1100] pointer-events-none opacity-0 transition-all duration-300">
   <div id="toast-inner" class="px-4 py-2.5 rounded-xl shadow-lg text-xs font-medium text-white bg-slate-900/90 backdrop-blur-md"><span id="toast-message"></span></div>
 </div>
@@ -197,7 +226,25 @@ const rateDisclaimer=$('rate-disclaimer'), liveStatus=$('live-status'), liveStat
 const getRatesBtn=$('get-rates-btn'), getRatesText=$('get-rates-text'), infoGetRatesBtn=$('info-get-rates-btn');
 const liveControls=$('live-controls'), modelSelect=$('model-select');
 const MODEL_NAMES = {'claude-opus-5-5': 'Opus 5.5', 'claude-sonnet-5-5': 'Sonnet 5.5', 'claude-haiku-5-5': 'Haiku 5.5'};
-try { const saved = localStorage.getItem('rates-model'); if (MODEL_NAMES[saved]) modelSelect.value = saved; } catch {}
+// OpenRouter models picked before, newest first, shown in the model menu: [{id: 'openrouter:...', name}]
+const orGroup=$('or-group'), anthropicGroup=$('anthropic-group'), orBrowseOpt = orGroup.querySelector('option[value="__or_browse"]');
+let orRecent = [];
+try { orRecent = (JSON.parse(localStorage.getItem('rates-or-recent') || '[]') || []).filter(m => m && /^openrouter:[\w.\-:/~]+$/.test(m.id)).slice(0, 6); } catch {}
+function renderOrOptions() {
+  orGroup.querySelectorAll('option[data-or]').forEach(o => o.remove());
+  for (const m of orRecent) {
+    MODEL_NAMES[m.id] = String(m.name || m.id.slice(11)).slice(0, 60);
+    const o = document.createElement('option');
+    o.value = m.id; o.dataset.or = '1'; o.textContent = MODEL_NAMES[m.id];
+    orGroup.insertBefore(o, orBrowseOpt);
+  }
+}
+renderOrOptions();
+let lastModel = 'claude-opus-5-5';
+try {
+  const saved = localStorage.getItem('rates-model');
+  if (MODEL_NAMES[saved]) { modelSelect.value = saved; lastModel = saved; }
+} catch {}
 const SEED_DISCLAIMER = rateDisclaimer.textContent;
 
 // ---- Helpers that were missing ----
@@ -472,6 +519,8 @@ function refreshRateButtons() {
   infoGetRatesBtn.textContent = actionLabel(infoAction, 'Get rates here');
 }
 modelSelect.addEventListener('change', () => {
+  if (modelSelect.value === '__or_browse') { modelSelect.value = lastModel; openOrPicker(); return; }
+  lastModel = modelSelect.value;
   try { localStorage.setItem('rates-model', modelSelect.value); } catch {}
   refreshRateButtons();
 });
@@ -504,7 +553,7 @@ function mergeLiveAreas(data, cell) {
       circle: 'circleRate' in a ? cleanCircle(a.circleRate) : undefined, circleNote: String(a.circleNote || '').slice(0, 160),
       sources: Array.isArray(a.sources) ? a.sources.filter(u => /^https?:\/\//.test(u)).slice(0, 4) : [],
       live: true, fetchedAt: data.fetchedAt, place: data.place || '', cell,
-      modelName: MODEL_NAMES[data.requestedModel] || MODEL_NAMES[data.model] || ''};
+      modelName: MODEL_NAMES[data.requestedModel] || MODEL_NAMES[data.model] || String(data.modelName || '').slice(0, 60)};
     ALIGARH_PROPERTY_RATES.push(loc);
     addRatePill(loc);
     added++;
@@ -526,8 +575,84 @@ async function callRates(method, lat, lng, spot = null) {
   try { data = await res.json(); } catch {}
   if (typeof data.live === 'boolean') liveEnabled = data.live;
   if (typeof data.remaining === 'number') remainingToday = data.remaining;
+  if (data.providers && typeof data.providers === 'object') setProviders(data.providers);
   return data;
 }
+// ---- Providers and the OpenRouter model picker ----
+let providersKnown = {anthropic: true, openrouter: false}, orModels = null, orLoading = null;
+function setProviders(p) {
+  providersKnown = {anthropic: !!p.anthropic, openrouter: !!p.openrouter};
+  orGroup.hidden = orGroup.disabled = !providersKnown.openrouter;
+  anthropicGroup.disabled = !providersKnown.anthropic;
+  // The saved pick belongs to a provider with no key: switch to one that works.
+  const isOr = selectedModel().startsWith('openrouter:');
+  if ((isOr && !providersKnown.openrouter) || (!isOr && !providersKnown.anthropic)) {
+    const fallback = providersKnown.anthropic ? 'claude-opus-5-5' : (orRecent[0] && orRecent[0].id);
+    if (fallback) { modelSelect.value = fallback; lastModel = fallback; }
+  }
+  refreshRateButtons();
+}
+const orPicker=$('or-picker'), orSearch=$('or-search'), orSort=$('or-sort'), orTools=$('or-tools'), orList=$('or-list'), orCount=$('or-count');
+const fmtPrice = v => v == null ? '?' : v === 0 ? 'free' : '$' + (v < 1 ? v.toFixed(2) : v < 10 ? v.toFixed(2).replace(/\.00$/, '') : Math.round(v));
+const fmtCtx = n => !n ? '' : n >= 1e6 ? `${(n / 1e6).toFixed(n % 1e6 ? 1 : 0)}M context` : `${Math.round(n / 1000)}k context`;
+async function loadOrModels() {
+  if (orModels) return orModels;
+  if (!orLoading) orLoading = (async () => {
+    const res = await fetch('/api/models?provider=openrouter', {credentials: 'same-origin', headers: {'Accept': 'application/json'}});
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok || !Array.isArray(d.openrouter) || !d.openrouter.length) throw new Error(d.message || "Couldn't load OpenRouter's models.");
+    return d.openrouter;
+  })();
+  try { orModels = await orLoading; return orModels; } finally { orLoading = null; }
+}
+function renderOrList() {
+  if (!orModels) return;
+  const q = normName(orSearch.value);
+  let list = orModels.filter(m => !orTools.checked || m.tools);
+  if (q) list = list.filter(m => nameMatches(m.name, q) || normName(m.id).includes(q));
+  const mid = m => (m.in == null ? 1e9 : m.in) + (m.out == null ? 1e9 : m.out) / 4;
+  const sorters = {new: (a, b) => b.created - a.created, cheap: (a, b) => mid(a) - mid(b), name: (a, b) => a.name.localeCompare(b.name), context: (a, b) => (b.context || 0) - (a.context || 0)};
+  list = [...list].sort(sorters[orSort.value] || sorters.new);
+  orList.innerHTML = '';
+  const cur = selectedModel();
+  for (const m of list.slice(0, 200)) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    const id = 'openrouter:' + m.id;
+    b.className = 'w-full text-left px-4 py-2.5 hover:bg-slate-50 flex items-start justify-between gap-3' + (id === cur ? ' bg-blue-50' : '');
+    b.innerHTML = `<div class="min-w-0"><div class="text-xs font-semibold text-slate-900 truncate">${escapeHtml(m.name)}</div><div class="text-[10px] text-slate-500 font-mono truncate mt-0.5">${escapeHtml(m.id)}</div></div>` +
+      `<div class="shrink-0 text-right"><div class="text-[11px] font-semibold text-slate-700">${fmtPrice(m.in)} / ${fmtPrice(m.out)}</div><div class="text-[10px] text-slate-400 mt-0.5">${escapeHtml(fmtCtx(m.context))}${m.tools ? ' · tools' : ''}</div></div>`;
+    b.addEventListener('click', () => pickOrModel(m));
+    orList.appendChild(b);
+  }
+  orCount.textContent = list.length > 200 ? `Showing 200 of ${list.length}. Search to narrow it down.` : `${list.length} model${list.length === 1 ? '' : 's'}`;
+}
+function pickOrModel(m) {
+  const id = 'openrouter:' + m.id;
+  orRecent = [{id, name: m.name}, ...orRecent.filter(r => r.id !== id)].slice(0, 6);
+  try { localStorage.setItem('rates-or-recent', JSON.stringify(orRecent)); } catch {}
+  renderOrOptions();
+  modelSelect.value = id; lastModel = id;
+  try { localStorage.setItem('rates-model', id); } catch {}
+  closeOrPicker();
+  refreshRateButtons();
+  showToast(`New lookups will use ${m.name}`, 'success');
+}
+async function openOrPicker() {
+  orPicker.classList.remove('hidden');
+  orSearch.value = '';
+  orList.innerHTML = '<div class="p-4 text-xs text-slate-500 text-center">Loading models…</div>';
+  orCount.textContent = '';
+  try { await loadOrModels(); renderOrList(); orSearch.focus(); }
+  catch (err) { orList.innerHTML = `<div class="p-4 text-xs text-rose-500 text-center">${escapeHtml(err.message || "Couldn't load OpenRouter's models.")}</div>`; }
+}
+function closeOrPicker() { orPicker.classList.add('hidden'); }
+orSearch.addEventListener('input', renderOrList);
+orSort.addEventListener('change', renderOrList);
+orTools.addEventListener('change', renderOrList);
+$('or-close').addEventListener('click', closeOrPicker);
+orPicker.addEventListener('click', e => { if (e.target === orPicker) closeOrPicker(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !orPicker.classList.contains('hidden')) closeOrPicker(); });
 // Handles any answer for a cell. Polls (cache reads only) while a lookup is running.
 function handleCellData(cell, lat, lng, data, polls, announce) {
   if (!data) { cellStates.delete(cell); updateLiveStatus(); return; }
