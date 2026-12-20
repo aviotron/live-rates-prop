@@ -1,0 +1,17 @@
+# Netlify setup for the plot rates map.
+# - index.html is copied to dist/ so the repo root itself isn't published.
+# - netlify/edge-functions/auth.js puts a password in front of every page and API.
+# - netlify/functions/rates.mjs and rates-worker.mjs do the live rate lookups.
+[build]
+  command = "mkdir -p dist && cp index.html dist/index.html"
+  publish = "dist"
+
+[functions]
+  node_bundler = "esbuild"
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Robots-Tag = "noindex"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+    X-Content-Type-Options = "nosniff"

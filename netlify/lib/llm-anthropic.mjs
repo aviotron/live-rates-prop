@@ -1,0 +1,57 @@
+// Claude with server-side web search. To use another provider, add a module with the
+// same research() signature and pick it in getProvider() in rates-worker.mjs.
+import Anthropic from "@anthropic-ai/sdk";
+import { SYSTEM_PROMPT, userPrompt, collectUrls } from "./rates-core.mjs";
+
+const DEFAULT_MODEL = "claude-opus-5-5";
+// Models that accept server-side refusal fallbacks.
+const FALLBACK_MODELS = new Set(["claude-opus-5-5", "claude-opus-5", "claude-fable-5-2", "claude-fable-5-1", "claude-sonnet-5-5"]);
+const MAX_RESUMES = 5;
+
+/**
+ * @returns {Promise<{text: string, seenUrls: Set<string>, model: string, stopReason: string}>}
+ */
+export async function research({ lat, lng, place }, env, client = null) {
+  if (!env.ANTHROPIC_API_KEY) throw new Error("ANTHROPIC_API_KEY is not set");
+  const anthropic = client ?? new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, timeout: 8 * 60 * 1000 });
+  const model = env.ANTHROPIC_MODEL || DEFAULT_MODEL;
+  const effort = ["low", "medium", "high"].includes(env.ANTHROPIC_EFFORT) ? env.ANTHROPIC_EFFORT : "medium";
+
+  const params = {
+    model,
+    max_tokens: 16000,
+    system: SYSTEM_PROMPT,
+    output_config: { effort },
+    tools: [{
+      type: "web_search_20260318",
+      name: "web_search",
+      max_uses: 6,
+      user_location: { type: "approximate", country: "IN", timezone: "Asia/Kolkata" },
+    }],
+  };
+  if (FALLBACK_MODELS.has(model)) {
+    params.betas = ["server-side-fallback-2026-07-01"];
+    params.fallbacks = "default";
+  }
+
+  const messages = [{ role: "user", content: userPrompt({ lat, lng, place }) }];
+  const seenUrls = new Set();
+  let containerId = null;
+  let response;
+  for (let i = 0; i <= MAX_RESUMES; i++) {
+    response = await anthropic.beta.messages.create({
+      ...params,
+      messages,
+      ...(containerId ? { container: containerId } : {}),
+    });
+    collectUrls(response.content, seenUrls);
+    if (response.container?.id) containerId = response.container.id;
+    if (response.stop_reason !== "pause_turn") break;
+    messages.push({ role: "assistant", content: response.content });
+  }
+  if (response.stop_reason === "pause_turn") throw new Error("lookup still paused after resumes");
+  if (response.stop_reason === "refusal") throw new Error("the model declined this lookup");
+
+  const text = response.content.filter(b => b.type === "text").map(b => b.text).join("\n");
+  return { text, seenUrls, model: response.model || model, stopReason: response.stop_reason };
+}

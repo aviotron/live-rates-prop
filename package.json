@@ -1,0 +1,16 @@
+{
+  "name": "live-rates-prop",
+  "private": true,
+  "type": "module",
+  "description": "Plot asking-price map with a password gate and live LLM rate lookups, for Netlify.",
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.23.0",
+    "@netlify/blobs": "^11.1.15"
+  }
+}
