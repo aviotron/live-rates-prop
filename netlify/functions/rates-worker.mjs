@@ -3,7 +3,7 @@
 // retry it and spend the API key twice.
 import { getStore } from "@netlify/blobs";
 import { getSigningKey, workerToken, safeEqual } from "../lib/auth.mjs";
-import { parseCell, extractJson, validateResult, MODELS } from "../lib/rates-core.mjs";
+import { parseCell, extractJson, validateResult, MODELS, DATA_VERSION, todayKey } from "../lib/rates-core.mjs";
 import * as anthropicProvider from "../lib/llm-anthropic.mjs";
 
 export function getProvider(env) {
@@ -38,15 +38,15 @@ export async function handleWorker(req, { env, store, now = () => Date.now(), fe
   try {
     const place = await placeName(center.lat, center.lng, fetchImpl);
     const p = provider ?? getProvider(env);
-    const { text, seenUrls, model: usedModel } = await p.research({ ...center, place, model }, env, client);
+    const { text, seenUrls, model: usedModel } = await p.research({ ...center, place, model, today: todayKey(now()) }, env, client);
     const raw = extractJson(text);
     if (!raw) throw new Error("could not read the model's answer");
-    const data = validateResult(raw, center, seenUrls);
+    const data = validateResult(raw, center, seenUrls, now());
     await store.setJSON(key, {
       status: "done",
       fetchedAt: now(),
       requestedModel: model,
-      data: { center, place, model: usedModel || model, modelName: MODELS[usedModel] || MODELS[model], summary: data.summary, areas: data.areas },
+      data: { version: DATA_VERSION, center, place, model: usedModel || model, modelName: MODELS[usedModel] || MODELS[model], summary: data.summary, areas: data.areas },
     });
   } catch (err) {
     console.error("rates lookup failed", cell, err);

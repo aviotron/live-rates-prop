@@ -1,0 +1,189 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  validateResult, validateCircleRate, isTrustedCircleSource, normaliseUnit, parseListingDate,
+  userPrompt, SYSTEM_PROMPT, DATA_VERSION, cellFor,
+} from "../netlify/lib/rates-core.mjs";
+import { research } from "../netlify/lib/llm-anthropic.mjs";
+import { handleRates } from "../netlify/functions/rates.mjs";
+import { handleWorker } from "../netlify/functions/rates-worker.mjs";
+import { getSigningKey, createSessionValue, SESSION_COOKIE } from "../netlify/lib/auth.mjs";
+import { memoryStore, ENV } from "./helpers.mjs";
+
+const NOW = Date.UTC(2026, 11, 20);
+const centre = { lat: 27.9, lng: 78.09 };
+const GOV = "https://aligarh.nic.in/document/circle-rate-list-2024/";
+const NEWS = "https://www.amarujala.com/uttar-pradesh/aligarh/new-circle-rates";
+const BLOG = "https://propertyblog.example.in/aligarh-circle-rate";
+const LISTING = "https://listings.example.in/civil-lines";
+const seen = [GOV, NEWS, BLOG, LISTING];
+const isSeen = u => seen.includes(u);
+
+function area(extra = {}) {
+  return { name: "Civil Lines", lat: 27.9025, lng: 78.0815, min_per_gaj: 50000, max_per_gaj: 70000, kind: "plots", listings: 8,
+    listing_date: "2026-11-02", confidence: "high", note: "near AMU", sources: [LISTING], ...extra };
+}
+
+test("trusted circle rate sources: gov.in, nic.in and listed news only", () => {
+  assert.equal(isTrustedCircleSource(GOV), true);
+  assert.equal(isTrustedCircleSource("https://igrsup.gov.in/igrsup/circleRate"), true);
+  assert.equal(isTrustedCircleSource("https://cdnbbsr.s3waas.gov.in/x/2024/08/list.pdf"), true);
+  assert.equal(isTrustedCircleSource(NEWS), true);
+  assert.equal(isTrustedCircleSource("https://timesofindia.indiatimes.com/city/agra/x"), true);
+  assert.equal(isTrustedCircleSource(BLOG), false);
+  assert.equal(isTrustedCircleSource("https://gov.in.evil.example/x"), false);
+  assert.equal(isTrustedCircleSource("https://notgov.in/x"), false);
+  assert.equal(isTrustedCircleSource("https://fakeamarujala.com/x"), false);
+});
+
+test("units and listing dates", () => {
+  assert.equal(normaliseUnit("per sq. m"), "sqm");
+  assert.equal(normaliseUnit("Sq Mtr"), "sqm");
+  assert.equal(normaliseUnit("sqyd"), "sqyd");
+  assert.equal(normaliseUnit("gaj"), "sqyd");
+  assert.equal(normaliseUnit("sq ft"), "sqft");
+  assert.equal(normaliseUnit("hectare"), null);
+  assert.equal(normaliseUnit(undefined), null);
+  assert.equal(parseListingDate("2026-11").text, "2026-11");
+  assert.equal(parseListingDate("2026-11-3").text, "2026-11-03");
+  assert.equal(parseListingDate("last week"), null);
+});
+
+test("circle rate per sq m is converted to per gaj", () => {
+  const { circleRate, circleNote } = validateCircleRate({ min: 26000, max: 32000, unit: "sqm", effective: "1 Aug 2024", source: GOV }, "", isSeen, NOW);
+  assert.equal(circleNote, "");
+  assert.equal(circleRate.minPerGaj, Math.round(26000 * 0.836127));
+  assert.equal(circleRate.maxPerGaj, Math.round(32000 * 0.836127));
+  assert.equal(circleRate.unit, "gaj");
+  assert.deepEqual(circleRate.original, { min: 26000, max: 32000, unit: "sqm" });
+  assert.equal(circleRate.year, 2024);
+  assert.equal(circleRate.official, true);
+  assert.equal(circleRate.source, GOV);
+});
+
+test("circle rate per sq ft is multiplied by 9; news source is accepted but not marked official", () => {
+  const { circleRate } = validateCircleRate({ min: 2500, unit: "sq ft", effective: "2025", source: NEWS }, "", isSeen, NOW);
+  assert.equal(circleRate.minPerGaj, 22500);
+  assert.equal(circleRate.maxPerGaj, 22500);
+  assert.equal(circleRate.official, false);
+});
+
+test("circle rates that can't be traced or trusted are dropped with a reason", () => {
+  const cases = [
+    [{ min: 20000, max: 20000, unit: "sqm", source: "https://aligarh.nic.in/made-up" }, /trace/],   // not in search results
+    [{ min: 20000, max: 20000, unit: "sqm", source: BLOG }, /government or major news/],          // untrusted site
+    [{ min: 20000, max: 20000, unit: "hectare", source: GOV }, /unit/],                           // agricultural unit
+    [{ min: 20000, max: 20000, source: GOV }, /unit/],                                            // no unit
+    [{ min: 5, max: 9, unit: "sqm", source: GOV }, /range/],                                      // silly figure
+    [{ min: 20000, max: 20000, unit: "sqm", effective: "2031", source: GOV }, /future/],
+  ];
+  for (const [raw, re] of cases) {
+    const { circleRate, circleNote } = validateCircleRate(raw, "", isSeen, NOW);
+    assert.equal(circleRate, null, JSON.stringify(raw));
+    assert.match(circleNote, re);
+  }
+  const notFound = validateCircleRate(null, "District list is a scanned PDF <b>", isSeen, NOW);
+  assert.equal(notFound.circleRate, null);
+  assert.equal(notFound.circleNote, "District list is a scanned PDF b");
+  assert.equal(validateCircleRate(undefined, "", isSeen, NOW).circleNote, "Not found in this search.");
+});
+
+test("validateResult: confidence, listing date, stale listings dropped, circle rate attached", () => {
+  const raw = { summary: "s", areas: [
+    area({ circle_rate: { min: 26000, max: 26000, unit: "sqm", effective: "2024-08-01", source: GOV } }),
+    area({ name: "Stale", lat: 27.905, listing_date: "2026-03-01" }),                          // older than 6 months
+    area({ name: "Month only", lat: 27.906, listing_date: "2026-06", confidence: "weird", circle_rate: null, circle_rate_reason: "No list online" }),
+    area({ name: "Undated", lat: 27.907, listing_date: null, listings: 2, confidence: "high" }),
+    area({ name: "Fake circle", lat: 27.908, circle_rate: { min: 9000, max: 9000, unit: "sqyd", source: BLOG } }),
+  ] };
+  const out = validateResult(raw, centre, seen, NOW);
+  assert.deepEqual(out.areas.map(a => a.name), ["Civil Lines", "Month only", "Undated", "Fake circle"]);
+  const [cl, mo, un, fake] = out.areas;
+  assert.equal(cl.confidence, "high");
+  assert.equal(cl.listedAt, "2026-11-02");
+  assert.equal(cl.circleRate.minPerGaj, 21739);
+  assert.equal(mo.listedAt, "2026-06");
+  assert.equal(mo.confidence, "low", "unknown confidence becomes low");
+  assert.equal(mo.circleRate, null);
+  assert.equal(mo.circleNote, "No list online");
+  assert.equal(un.listedAt, null);
+  assert.equal(un.thin, true);
+  assert.equal(un.confidence, "low", "one or two listings is always low confidence");
+  assert.equal(un.circleRate, null);
+  assert.equal(fake.circleRate, null);
+  assert.equal(fake.minRate, 50000, "a bad circle rate doesn't drop the asking figures");
+});
+
+test("prompt asks for circle rates, dates and confidence and forbids guessing", () => {
+  const p = userPrompt({ lat: 27.9, lng: 78.08, place: "Aligarh", today: "2026-12-20" });
+  assert.match(p, /Today is 2026-12-20/);
+  assert.match(p, /circle_rate/);
+  assert.match(p, /listing_date/);
+  assert.match(p, /confidence/);
+  assert.match(SYSTEM_PROMPT, /Never estimate, convert, average or guess a circle rate/);
+});
+
+test("anthropic provider sends 8 searches and a capped web fetch, and keeps fetched URLs", async () => {
+  const requests = [];
+  const client = { beta: { messages: { create: async (p) => { requests.push(p); return {
+    stop_reason: "end_turn", model: "claude-opus-5-5",
+    content: [
+      { type: "web_fetch_tool_result", tool_use_id: "f1", content: { type: "web_fetch_result", url: GOV, content: { type: "document" } } },
+      { type: "text", text: "<json>{}</json>" },
+    ] }; } } } };
+  const out = await research({ lat: 27.9, lng: 78.08, today: "2026-12-20" }, { ANTHROPIC_API_KEY: "k" }, client);
+  const tools = requests[0].tools;
+  assert.equal(tools[0].type, "web_search_20260318");
+  assert.equal(tools[0].max_uses, 8);
+  assert.equal(tools[1].type, "web_fetch_20260318");
+  assert.equal(tools[1].max_uses, 2);
+  assert.equal(tools[1].max_content_tokens, 30000);
+  assert.match(requests[0].messages[0].content, /Today is 2026-12-20/);
+  assert.ok(out.seenUrls.has(GOV));
+});
+
+async function authedReq(path, body) {
+  const key = await getSigningKey(ENV);
+  const headers = { cookie: `${SESSION_COOKIE}=${await createSessionValue(key)}` };
+  if (body === undefined) return new Request("https://example.netlify.app" + path, { headers });
+  return new Request("https://example.netlify.app" + path, { method: "POST", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify(body) });
+}
+
+test("old cache entries still read, and a same-model POST refreshes them to get circle rates", async () => {
+  const store = memoryStore();
+  const LAT = 27.9025, LNG = 78.0815, cell = cellFor(LAT, LNG);
+  const env = { ...ENV, DAILY_LOOKUP_LIMIT: "10" };
+  // An entry saved before this change: no version, no circle rate fields.
+  await store.setJSON(`cell/${cell}`, { status: "done", fetchedAt: NOW, requestedModel: "claude-opus-5-5",
+    data: { center: centre, place: "Aligarh", model: "claude-opus-5-5", modelName: "Opus 5.5", summary: "old",
+      areas: [{ name: "Civil Lines", lat: LAT, lng: LNG, minRate: 50000, maxRate: 70000, kind: "plots", thin: false, note: "", sources: [LISTING] }] } });
+  const calls = [];
+  const fetchImpl = async (url, init) => { calls.push(JSON.parse(init.body)); return new Response(null, { status: 202 }); };
+  const now = NOW + 3600e3;
+
+  const g = await (await handleRates(await authedReq(`/api/rates?lat=${LAT}&lng=${LNG}`), { env, store, fetchImpl, now })).json();
+  assert.equal(g.status, "ready");
+  assert.equal(g.version, 1);
+  assert.equal(g.areas[0].circleRate, undefined);
+
+  const r = await handleRates(await authedReq(`/api/rates`, { lat: LAT, lng: LNG, model: "claude-opus-5-5" }), { env, store, fetchImpl, now });
+  assert.equal(r.status, 202, "an old entry is looked up again with the same model");
+  assert.equal(calls.length, 1);
+
+  const provider = { async research({ lat, lng, today }) {
+    assert.equal(today, "2026-12-20");
+    return { model: "claude-opus-5-5", seenUrls: new Set([LISTING, GOV]),
+      text: `<json>${JSON.stringify({ summary: "new", areas: [area({ lat, lng, circle_rate: { min: 26000, max: 26000, unit: "sqm", effective: "2024", source: GOV } })] })}</json>` };
+  } };
+  await handleWorker(new Request("https://x/w", { method: "POST", body: JSON.stringify(calls[0]) }),
+    { env, store, provider, fetchImpl: async () => new Response("{}"), now: () => now });
+
+  const after = await (await handleRates(await authedReq(`/api/rates?lat=${LAT}&lng=${LNG}`), { env, store, fetchImpl, now })).json();
+  assert.equal(after.version, DATA_VERSION);
+  assert.equal(after.areas[0].circleRate.minPerGaj, 21739);
+  assert.equal(after.areas[0].confidence, "high");
+
+  const again = await handleRates(await authedReq(`/api/rates`, { lat: LAT, lng: LNG, model: "claude-opus-5-5" }), { env, store, fetchImpl, now });
+  assert.equal(again.status, 200, "a current entry is not looked up again");
+  assert.equal(calls.length, 1);
+});

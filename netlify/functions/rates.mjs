@@ -4,7 +4,7 @@
 import { getStore } from "@netlify/blobs";
 import { isAuthenticated, getSigningKey, workerToken, WORKER_PATH } from "../lib/auth.mjs";
 import {
-  cellFor, parseCell, parseLatLng, todayKey, pickModel,
+  cellFor, parseCell, parseLatLng, todayKey, pickModel, DATA_VERSION,
   CACHE_DAYS, PENDING_MINUTES, ERROR_RETRY_MINUTES,
 } from "../lib/rates-core.mjs";
 
@@ -44,9 +44,11 @@ export async function handleRates(req, { env, store, now = Date.now(), fetchImpl
 
   const entry = await store.get(key, { type: "json", consistency: "strong" });
   const fresh = entry?.status === "done" && now - entry.fetchedAt < CACHE_DAYS * 86400e3;
-  // A POST with a different model than the saved result looks the cell up again.
-  if (fresh && (req.method === "GET" || entry.requestedModel === model)) {
-    return json({ status: "ready", cell, ...entry.data, requestedModel: entry.requestedModel || entry.data?.model, fetchedAt: entry.fetchedAt, cached: req.method === "GET", live, remaining });
+  // A POST with a different model than the saved result looks the cell up again,
+  // and so does a POST for a result saved before circle rates were added.
+  const current = fresh && (entry.data?.version || 1) >= DATA_VERSION;
+  if (fresh && (req.method === "GET" || (entry.requestedModel === model && current))) {
+    return json({ status: "ready", cell, version: 1, ...entry.data, requestedModel: entry.requestedModel || entry.data?.model, fetchedAt: entry.fetchedAt, cached: req.method === "GET", live, remaining });
   }
   if (entry?.status === "pending" && now - entry.startedAt < PENDING_MINUTES * 60e3) {
     return json({ status: "pending", cell, startedAt: entry.startedAt, live, remaining }, 202);

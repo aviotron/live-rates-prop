@@ -114,6 +114,14 @@ body{font-family:'Inter',sans-serif;overflow:hidden}
       <div id="rate-sqft-text" class="text-[11px] font-medium text-slate-500"></div>
     </div>
     <p id="rate-source-text" class="text-[10px] text-slate-500 mt-1"></p>
+    <div id="circle-rate-box" class="hidden mt-2 pt-2 border-t border-slate-200/70">
+      <div class="flex items-baseline justify-between gap-2">
+        <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Circle rate (govt)</span>
+        <span id="circle-rate-text" class="text-xs font-bold text-slate-800"></span>
+      </div>
+      <p id="circle-rate-meta" class="text-[10px] text-slate-500 mt-0.5"></p>
+      <p class="text-[10px] text-slate-400 mt-0.5">The government's minimum value for stamp duty and registration. It is not a market price, and deals often close well above it.</p>
+    </div>
     <div class="mt-2.5 pt-2.5 border-t border-slate-200/70 flex items-center justify-between gap-2">
       <label for="plot-gaj-input" class="text-[11px] font-medium text-slate-600 flex items-center gap-1.5"><span>Plot size:</span>
         <input id="plot-gaj-input" type="number" min="1" max="10000" value="100" class="w-16 px-2 py-1 text-xs font-semibold text-slate-800 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/40"/><span>gaj</span></label>
@@ -182,6 +190,7 @@ const layerToggleBtn=$('layer-toggle-btn'), layerMenu=$('layer-menu'), layerButt
 const ratesToggleBtn=$('rates-toggle-btn'), rateLegend=$('rate-legend');
 const infoCard=$('info-card'), infoTitle=$('info-title'), infoAddress=$('info-address'), infoCoords=$('info-coords');
 const rateDetailsBox=$('rate-details-box'), rateLabel=$('rate-label'), rateTierBadge=$('rate-tier-badge'), rateRangeText=$('rate-range-text'), rateSqftText=$('rate-sqft-text'), rateSourceText=$('rate-source-text');
+const circleRateBox=$('circle-rate-box'), circleRateText=$('circle-rate-text'), circleRateMeta=$('circle-rate-meta');
 const plotGajInput=$('plot-gaj-input'), plotEstCost=$('plot-est-cost');
 const toast=$('toast'), toastInner=$('toast-inner'), toastMessage=$('toast-message');
 const rateDisclaimer=$('rate-disclaimer'), liveStatus=$('live-status'), liveStatusText=$('live-status-text');
@@ -266,22 +275,68 @@ function renderRateDetails(loc, isNearby) {
   rateTierBadge.className = `text-[10px] font-semibold px-2 py-0.5 rounded-full ${tier.badgeClass}`;
   rateRangeText.textContent = loc.minRate === loc.maxRate ? `${formatINR(loc.minRate)} / gaj` : `${formatINR(loc.minRate)} – ${formatINR(loc.maxRate)} / gaj`;
   rateSqftText.textContent = `Avg ${formatINR(loc.avgRate / 9)} / sq ft`;
-  rateSourceText.textContent = (loc.kind === 'plots' ? 'From plot listings.' : 'Estimated from all property listings.') + (loc.thin ? ' Only one or two listings found.' : '');
+  rateSourceText.textContent = (loc.kind === 'plots' ? 'From plot listings.' : 'Estimated from all property listings.') + (loc.thin ? ' Only one or two listings found.' : '') +
+    (loc.confidence ? ` Confidence: ${loc.confidence}.` : '') + (loc.listedAt ? ` Newest listing ${formatListedAt(loc.listedAt)}.` : '');
   if (loc.sources && loc.sources.length) {
     rateSourceText.append(' Sources: ');
     loc.sources.forEach((u, i) => {
-      let host = u; try { host = new URL(u).hostname.replace(/^www\./, ''); } catch {}
-      const a = document.createElement('a');
-      a.href = u; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.textContent = host;
       if (i) rateSourceText.append(', ');
-      rateSourceText.append(a);
+      rateSourceText.append(sourceLink(u));
     });
   }
+  renderCircleRate(loc);
   rateDisclaimer.textContent = loc.live
     ? `Sellers' asking prices found online on ${new Date(loc.fetchedAt).toLocaleDateString('en-IN', {day: 'numeric', month: 'short', year: 'numeric'})}${loc.modelName ? ` by ${loc.modelName}` : ''}. Deals usually close lower. Pin spots are approximate. 1 gaj = 9 sq ft.`
     : SEED_DISCLAIMER;
   updatePlotCostEstimate();
   rateDetailsBox.classList.remove('hidden');
+}
+function sourceLink(u) {
+  let host = u; try { host = new URL(u).hostname.replace(/^www\./, ''); } catch {}
+  const a = document.createElement('a');
+  a.href = u; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.textContent = host;
+  return a;
+}
+function formatListedAt(s) {
+  const m = String(s).match(/^(\d{4})(?:-(\d{2}))?(?:-(\d{2}))?$/);
+  if (!m) return String(s);
+  const d = new Date(Date.UTC(+m[1], m[2] ? +m[2] - 1 : 0, m[3] ? +m[3] : 1));
+  return d.toLocaleDateString('en-IN', m[3] ? {day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC'} : m[2] ? {month: 'short', year: 'numeric', timeZone: 'UTC'} : {year: 'numeric', timeZone: 'UTC'});
+}
+const UNIT_LABELS = {sqm: 'sq m', sqyd: 'sq yd', sqft: 'sq ft'};
+// Saved areas have no circle rate; live ones have an object, null (not found) or nothing (looked up before circle rates were added).
+function renderCircleRate(loc) {
+  if (!loc.live) { circleRateBox.classList.add('hidden'); return; }
+  circleRateMeta.textContent = '';
+  const c = loc.circle;
+  if (c === undefined) {
+    circleRateText.textContent = 'Not looked up';
+    circleRateMeta.textContent = 'This area was looked up before circle rates were added. Refresh it to check.';
+  } else if (!c) {
+    circleRateText.textContent = 'Not found';
+    circleRateMeta.textContent = loc.circleNote || 'No official figure turned up in this search.';
+  } else {
+    circleRateText.textContent = c.minPerGaj === c.maxPerGaj ? `${formatINR(c.minPerGaj)} / gaj` : `${formatINR(c.minPerGaj)} – ${formatINR(c.maxPerGaj)} / gaj`;
+    const parts = [];
+    if (c.effective) parts.push(`Effective ${c.effective}.`);
+    else parts.push('Year not stated on the page.');
+    if (c.original && c.original.unit && c.original.unit !== 'sqyd') {
+      const o = c.original, lbl = UNIT_LABELS[o.unit] || o.unit;
+      parts.push(`Published as ${o.min === o.max ? formatINR(o.min) : `${formatINR(o.min)} – ${formatINR(o.max)}`} per ${lbl}.`);
+    }
+    circleRateMeta.textContent = parts.join(' ') + (c.official ? ' Source: ' : ' Source (news report): ');
+    circleRateMeta.append(sourceLink(c.source));
+  }
+  circleRateBox.classList.remove('hidden');
+}
+function cleanCircle(c) {
+  if (c === undefined) return undefined;
+  if (!c || typeof c !== 'object') return null;
+  const minPerGaj = Number(c.minPerGaj), maxPerGaj = Number(c.maxPerGaj);
+  if (![minPerGaj, maxPerGaj].every(Number.isFinite) || !/^https?:\/\//.test(String(c.source || ''))) return null;
+  const o = c.original && typeof c.original === 'object' ? {min: Number(c.original.min), max: Number(c.original.max), unit: String(c.original.unit || '')} : null;
+  return {minPerGaj, maxPerGaj, effective: String(c.effective || '').slice(0, 40), source: String(c.source),
+    official: !!c.official, original: o && Number.isFinite(o.min) && Number.isFinite(o.max) ? o : null};
 }
 function getDistanceKm(a1, o1, a2, o2) {
   const r = d => d * Math.PI / 180, R = 6371, dA = r(a2 - a1), dO = r(o2 - o1);
@@ -297,7 +352,7 @@ function addRatePill(loc) {
   const tier = getRateTier(loc.avgRate);
   L.circle([loc.lat, loc.lng], {radius: 420, color: tier.color, weight: 1, opacity: .45, fillColor: tier.color, fillOpacity: .12, interactive: false}).addTo(propertyRateLayer);
   const icon = L.divIcon({
-    html: `<div class="rate-pill-marker${loc.thin ? ' thin' : ''}${loc.live ? ' live' : ''}" style="background-color:${tier.color}">₹${Math.round(loc.avgRate / 1000)}k</div>`,
+    html: `<div class="rate-pill-marker${loc.thin || loc.confidence === 'low' ? ' thin' : ''}${loc.live ? ' live' : ''}" style="background-color:${tier.color}">₹${Math.round(loc.avgRate / 1000)}k</div>`,
     className: '', iconSize: [0, 0], iconAnchor: [0, 0]
   });
   const m = L.marker([loc.lat, loc.lng], {icon}).addTo(propertyRateLayer);
@@ -320,13 +375,22 @@ function initPropertyRateLayer() {
 const CELL_DEG = 0.025, LIVE_MIN_ZOOM = 12, POLL_MS = 6000, MAX_POLLS = 50;
 const cellStates = new Map(); // cell -> 'checking' | 'none' | 'pending' | 'done' | 'error'
 const cellModels = new Map(); // cell -> model id of the saved result
+const cellVersions = new Map(); // cell -> data version of the saved result (2 = has circle rates)
+const DATA_VERSION = 2;
 const selectedModel = () => modelSelect.value;
-// What a button would do for a cell: 'get', 'refresh' (saved with another model) or null.
+// What a button would do for a cell: 'get', 'refresh' (saved with another model),
+// 'upgrade' (saved before circle rates were added) or null.
 function lookupAction(cell) {
   const st = cellStates.get(cell);
   if (st === 'none') return 'get';
   if (st === 'done' && cellModels.get(cell) && cellModels.get(cell) !== selectedModel()) return 'refresh';
+  if (st === 'done' && (cellVersions.get(cell) || 1) < DATA_VERSION) return 'upgrade';
   return null;
+}
+function actionLabel(action, fallback) {
+  if (action === 'refresh') return `Refresh with ${MODEL_NAMES[selectedModel()]}`;
+  if (action === 'upgrade') return 'Refresh to add circle rates';
+  return fallback;
 }
 let liveAvailable = true, liveEnabled = false, remainingToday = null, liveTimer = null;
 const cellFor = (lat, lng) => `${Math.floor(lat / CELL_DEG)}_${Math.floor(lng / CELL_DEG)}`;
@@ -347,11 +411,11 @@ function refreshRateButtons() {
   getRatesBtn.disabled = noneLeft;
   const left = remainingToday != null ? ` · ${remainingToday} left today` : '';
   getRatesText.textContent = noneLeft ? "Today's lookups are used up" :
-    (action === 'refresh' ? `Refresh with ${MODEL_NAMES[selectedModel()]}` : 'Get rates for this area') + left;
+    actionLabel(action, 'Get rates for this area') + left;
   const f = currentFocusedCoords;
   const infoAction = f ? lookupAction(cellFor(f[0], f[1])) : null;
   infoGetRatesBtn.classList.toggle('hidden', !(usable && f && !infoCard.classList.contains('hidden') && infoAction && !noneLeft));
-  infoGetRatesBtn.textContent = infoAction === 'refresh' ? `Refresh with ${MODEL_NAMES[selectedModel()]}` : 'Get rates here';
+  infoGetRatesBtn.textContent = actionLabel(infoAction, 'Get rates here');
 }
 modelSelect.addEventListener('change', () => {
   try { localStorage.setItem('rates-model', modelSelect.value); } catch {}
@@ -369,11 +433,21 @@ function mergeLiveAreas(data, cell) {
     const minRate = Number(a.minRate), maxRate = Number(a.maxRate), lat = Number(a.lat), lng = Number(a.lng);
     if (![minRate, maxRate, lat, lng].every(Number.isFinite)) continue;
     const name = String(a.name || '').slice(0, 60);
-    const dup = ALIGARH_PROPERTY_RATES.some(l => getDistanceKm(lat, lng, l.lat, l.lng) < 0.6 &&
-      (l.name.toLowerCase() === name.toLowerCase() || getDistanceKm(lat, lng, l.lat, l.lng) < 0.15));
-    if (dup) continue;
+    const isDup = l => getDistanceKm(lat, lng, l.lat, l.lng) < 0.6 &&
+      (l.name.toLowerCase() === name.toLowerCase() || getDistanceKm(lat, lng, l.lat, l.lng) < 0.15);
+    const dupIdx = ALIGARH_PROPERTY_RATES.findIndex(isDup);
+    if (dupIdx >= 0) {
+      // A newer result with circle rates replaces an older live pill that had none.
+      const old = ALIGARH_PROPERTY_RATES[dupIdx];
+      if (!(old.live && old.circle === undefined && 'circleRate' in a)) continue;
+      ALIGARH_PROPERTY_RATES.splice(dupIdx, 1);
+      initPropertyRateLayer();
+    }
     const loc = {name, lat, lng, minRate, maxRate, avgRate: (minRate + maxRate) / 2,
       kind: a.kind === 'plots' ? 'plots' : 'estimate', thin: !!a.thin, note: String(a.note || ''),
+      confidence: ['high', 'medium', 'low'].includes(a.confidence) ? a.confidence : '',
+      listedAt: typeof a.listedAt === 'string' ? a.listedAt.slice(0, 10) : '',
+      circle: 'circleRate' in a ? cleanCircle(a.circleRate) : undefined, circleNote: String(a.circleNote || '').slice(0, 160),
       sources: Array.isArray(a.sources) ? a.sources.filter(u => /^https?:\/\//.test(u)).slice(0, 4) : [],
       live: true, fetchedAt: data.fetchedAt, place: data.place || '', cell,
       modelName: MODEL_NAMES[data.requestedModel] || MODEL_NAMES[data.model] || ''};
@@ -403,6 +477,7 @@ function handleCellData(cell, lat, lng, data, polls, announce) {
   if (data.status === 'ready') {
     cellStates.set(cell, 'done');
     if (data.requestedModel || data.model) cellModels.set(cell, data.requestedModel || data.model);
+    cellVersions.set(cell, Number(data.version) || 1);
     updateLiveStatus();
     const added = mergeLiveAreas(data, cell);
     if (announce) showToast(added ? `Found rates for ${added} more area${added > 1 ? 's' : ''}` : 'No new plot listings found for this area', added ? 'success' : undefined);

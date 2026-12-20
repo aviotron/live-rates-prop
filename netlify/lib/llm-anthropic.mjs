@@ -10,7 +10,7 @@ const MAX_RESUMES = 5;
 /**
  * @returns {Promise<{text: string, seenUrls: Set<string>, model: string, stopReason: string}>}
  */
-export async function research({ lat, lng, place, model: requestedModel }, env, client = null) {
+export async function research({ lat, lng, place, model: requestedModel, today }, env, client = null) {
   if (!env.ANTHROPIC_API_KEY) throw new Error("ANTHROPIC_API_KEY is not set");
   const anthropic = client ?? new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, timeout: 8 * 60 * 1000 });
   const model = requestedModel || env.RATES_MODEL || DEFAULT_MODEL;
@@ -24,8 +24,17 @@ export async function research({ lat, lng, place, model: requestedModel }, env, 
     tools: [{
       type: "web_search_20260318",
       name: "web_search",
-      max_uses: 6,
+      // 8, up from 6: the extra searches go to the district's circle rate list.
+      max_uses: 8,
       user_location: { type: "approximate", country: "IN", timezone: "Asia/Kolkata" },
+    }, {
+      // Lets the model open a circle rate PDF or page that came up in search
+      // (it can only fetch URLs already in the conversation). Capped so one big
+      // PDF can't run up the bill.
+      type: "web_fetch_20260318",
+      name: "web_fetch",
+      max_uses: 2,
+      max_content_tokens: 30000,
     }],
   };
   if (FALLBACK_MODELS.has(model)) {
@@ -33,7 +42,7 @@ export async function research({ lat, lng, place, model: requestedModel }, env, 
     params.fallbacks = "default";
   }
 
-  const messages = [{ role: "user", content: userPrompt({ lat, lng, place }) }];
+  const messages = [{ role: "user", content: userPrompt({ lat, lng, place, today }) }];
   const seenUrls = new Set();
   let containerId = null;
   let response;
