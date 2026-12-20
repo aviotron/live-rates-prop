@@ -187,3 +187,79 @@ test("old cache entries still read, and a same-model POST refreshes them to get 
   assert.equal(again.status, 200, "a current entry is not looked up again");
   assert.equal(calls.length, 1);
 });
+
+test("spot lookups: a pin no saved area covers gets its own lookup, merged into the cell, tried once", async () => {
+  const { coversSpot, mergeAreas, parseSpot } = await import("../netlify/lib/rates-core.mjs");
+  const store = memoryStore();
+  const env = { ...ENV, DAILY_LOOKUP_LIMIT: "10" };
+  const PIN = { lat: 28.70684, lng: 77.126, name: "Sector 8, Rohini, Delhi" };
+  const S14 = { lat: 28.7195, lng: 77.1335 }; // ~1.6 km away
+  const cell = cellFor(PIN.lat, PIN.lng);
+  const centreOfCell = (await import("../netlify/lib/rates-core.mjs")).parseCell(cell);
+  assert.equal(parseSpot({ lat: 40, lng: 77 }, centreOfCell), null, "a spot far from the cell is refused");
+  const now = NOW + 3600e3;
+  const LIST = "https://www.99acres.com/rohini-sector-14";
+  await store.setJSON(`cell/${cell}`, { status: "done", fetchedAt: NOW, requestedModel: "claude-sonnet-5-5",
+    data: { version: DATA_VERSION, center: centreOfCell, place: "Rohini", model: "claude-sonnet-5-5", summary: "",
+      areas: [{ name: "Sector 14 Rohini", ...S14, minRate: 165600, maxRate: 166500, kind: "estimate", thin: false, confidence: "low", sources: [LIST], circleRate: null, circleNote: "" }] } });
+  assert.equal(coversSpot([{ name: "x", ...S14 }], PIN), false);
+
+  const calls = [];
+  const fetchImpl = async (url, init) => { calls.push(JSON.parse(init.body)); return new Response(null, { status: 202 }); };
+  const post = body => handleRates(new Request("https://example.netlify.app/api/rates", { method: "POST",
+    headers: { cookie: "", "content-type": "application/json" }, body: JSON.stringify(body) }), { env, store, fetchImpl, now });
+  const authed = async body => {
+    const key = await getSigningKey(ENV);
+    return handleRates(new Request("https://example.netlify.app/api/rates", { method: "POST",
+      headers: { cookie: `${SESSION_COOKIE}=${await createSessionValue(key)}`, "content-type": "application/json" }, body: JSON.stringify(body) }), { env, store, fetchImpl, now });
+  };
+  assert.equal((await post({ lat: PIN.lat, lng: PIN.lng })).status, 401);
+
+  // Same model, no spot: served from the cache.
+  assert.equal((await authed({ lat: PIN.lat, lng: PIN.lng, model: "claude-sonnet-5-5" })).status, 200);
+  assert.equal(calls.length, 0);
+  // Same model with the pin: a lookup for that spot.
+  const r = await authed({ lat: PIN.lat, lng: PIN.lng, model: "claude-sonnet-5-5", spot: PIN });
+  assert.equal(r.status, 202);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(JSON.parse(store.data.get(`cell/${cell}`)).spot, { lat: 28.70684, lng: 77.126, name: "Sector 8, Rohini, Delhi" });
+
+  const S8 = "https://www.99acres.com/plots-in-rohini-sector-8";
+  let seenFocus = null;
+  const provider = { async research({ focus }) {
+    seenFocus = focus;
+    return { model: "claude-sonnet-5-5", seenUrls: new Set([S8]),
+      text: `<json>${JSON.stringify({ summary: "s", areas: [{ name: "Sector 8, Rohini", lat: PIN.lat + 0.001, lng: PIN.lng, min_per_gaj: 280000, max_per_gaj: 350000, kind: "plots", listings: 6, listing_date: "2026-12", confidence: "medium", sources: [S8], circle_rate: null, circle_rate_reason: "not found" }] })}</json>` };
+  } };
+  const geo = async (url) => new Response(JSON.stringify({ display_name: String(url).includes("zoom=17") ? "Sector 8, Rohini, Delhi" : "Rohini, Delhi" }));
+  await handleWorker(new Request("https://x/w", { method: "POST", body: JSON.stringify(calls[0]) }), { env, store, provider, fetchImpl: geo, now: () => now });
+  assert.equal(seenFocus.place, "Sector 8, Rohini, Delhi");
+  assert.equal(seenFocus.lat, PIN.lat);
+
+  const saved = JSON.parse(store.data.get(`cell/${cell}`));
+  assert.deepEqual(saved.data.areas.map(a => a.name), ["Sector 8, Rohini", "Sector 14 Rohini"], "the spot's area is added, the neighbour kept");
+  assert.equal(saved.spots.length, 1);
+
+  // The spot is covered now; and a spot that was tried isn't looked up again.
+  assert.equal((await authed({ lat: PIN.lat, lng: PIN.lng, model: "claude-sonnet-5-5", spot: PIN })).status, 200);
+  const OTHER = { lat: 28.72, lng: 77.11, name: "Sector 16" };
+  await store.setJSON(`cell/${cell}`, { ...saved, spots: [...saved.spots, { lat: OTHER.lat, lng: OTHER.lng, at: now }] });
+  const again = await authed({ lat: PIN.lat, lng: PIN.lng, model: "claude-sonnet-5-5", spot: OTHER });
+  assert.equal(again.status, 200);
+  assert.equal((await again.json()).spots.length, 2);
+  assert.equal(calls.length, 1);
+
+  assert.deepEqual(mergeAreas([{ name: "A", lat: 1, lng: 1 }], [{ name: "a", lat: 1.001, lng: 1 }, { name: "B", lat: 1.1, lng: 1 }]).map(a => a.name), ["A", "B"]);
+});
+
+test("confidence is low for flat-price estimates and suspiciously tight ranges; prompt names the pinned spot", () => {
+  const out = validateResult({ areas: [
+    area({ name: "Flats", kind: "estimate", confidence: "high" }),
+    area({ name: "Tight", lat: 27.905, min_per_gaj: 165600, max_per_gaj: 166500, listings: undefined, confidence: "high" }),
+    area({ name: "Tight but many", lat: 27.906, min_per_gaj: 165600, max_per_gaj: 166500, listings: 7, confidence: "high" }),
+  ] }, centre, seen, NOW);
+  assert.deepEqual(out.areas.map(a => a.confidence), ["low", "low", "high"]);
+  const p = userPrompt({ lat: 28.7, lng: 77.1, today: "2026-12-20", focus: { lat: 28.70684, lng: 77.126, place: "Sector 8, Rohini" } });
+  assert.match(p, /user pinned latitude 28\.70684, longitude 77\.126 \(Sector 8, Rohini\)/);
+  assert.match(SYSTEM_PROMPT, /builder floors/);
+});

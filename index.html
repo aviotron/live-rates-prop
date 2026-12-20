@@ -122,7 +122,7 @@ body{font-family:'Inter',sans-serif;overflow:hidden}
       <p id="circle-rate-meta" class="text-[10px] text-slate-500 mt-0.5"></p>
       <p class="text-[10px] text-slate-400 mt-0.5">The government's minimum value for stamp duty and registration. It is not a market price, and deals often close well above it.</p>
     </div>
-    <div class="mt-2.5 pt-2.5 border-t border-slate-200/70 flex items-center justify-between gap-2">
+    <div id="plot-cost-row" class="mt-2.5 pt-2.5 border-t border-slate-200/70 flex items-center justify-between gap-2">
       <label for="plot-gaj-input" class="text-[11px] font-medium text-slate-600 flex items-center gap-1.5"><span>Plot size:</span>
         <input id="plot-gaj-input" type="number" min="1" max="10000" value="100" class="w-16 px-2 py-1 text-xs font-semibold text-slate-800 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/40"/><span>gaj</span></label>
       <div class="text-right"><div class="text-[10px] text-slate-400 leading-none">Est. value (mid)</div><div id="plot-est-cost" class="text-xs font-bold text-blue-700 mt-0.5"></div></div>
@@ -191,7 +191,7 @@ const ratesToggleBtn=$('rates-toggle-btn'), rateLegend=$('rate-legend');
 const infoCard=$('info-card'), infoTitle=$('info-title'), infoAddress=$('info-address'), infoCoords=$('info-coords');
 const rateDetailsBox=$('rate-details-box'), rateLabel=$('rate-label'), rateTierBadge=$('rate-tier-badge'), rateRangeText=$('rate-range-text'), rateSqftText=$('rate-sqft-text'), rateSourceText=$('rate-source-text');
 const circleRateBox=$('circle-rate-box'), circleRateText=$('circle-rate-text'), circleRateMeta=$('circle-rate-meta');
-const plotGajInput=$('plot-gaj-input'), plotEstCost=$('plot-est-cost');
+const plotGajInput=$('plot-gaj-input'), plotEstCost=$('plot-est-cost'), plotCostRow=$('plot-cost-row');
 const toast=$('toast'), toastInner=$('toast-inner'), toastMessage=$('toast-message');
 const rateDisclaimer=$('rate-disclaimer'), liveStatus=$('live-status'), liveStatusText=$('live-status-text');
 const getRatesBtn=$('get-rates-btn'), getRatesText=$('get-rates-text'), infoGetRatesBtn=$('info-get-rates-btn');
@@ -241,14 +241,48 @@ function renderCoordinateSuggestion(lat, lng) {
 function escapeHtml(str) { const d = document.createElement('div'); d.textContent = str; return d.innerHTML; }
 
 // ---- Info card and rates ----
+// A pin (search result, tapped spot) has no rate of its own. Its card shows an area's rate
+// only when that area is the same place: within SPOT_KM, or nearby with the same name as
+// the pin's locality. Otherwise the nearest area is shown, clearly as a neighbour.
+const SPOT_KM = 0.7, NEIGHBOUR_KM = 2.5;
+let currentCard = null; // {title, address, lat, lng, pinned}
+const digitsOf = s => (normName(s).match(/\d+/g) || []).join(',');
+function sameLocality(areaName, placeText) {
+  const a = normName(areaName);
+  if (!a) return false;
+  const parts = String(placeText || '').split(',').map(normName).filter(Boolean).slice(0, 3);
+  return parts.some(p => (p === a || p.includes(a) || a.includes(p)) && digitsOf(p) === digitsOf(a));
+}
+function resolveSpotRate(lat, lng, placeText) {
+  let exact = null, exactD = Infinity, near = null, nearD = Infinity;
+  for (const l of ALIGARH_PROPERTY_RATES) {
+    const d = getDistanceKm(lat, lng, l.lat, l.lng);
+    if ((d <= SPOT_KM || (d <= 2 && sameLocality(l.name, placeText))) && d < exactD) { exact = l; exactD = d; }
+    if (d <= NEIGHBOUR_KM && d < nearD) { near = l; nearD = d; }
+  }
+  if (exact) return {loc: exact, mode: 'spot', km: exactD};
+  if (near) return {loc: near, mode: 'neighbour', km: nearD};
+  return null;
+}
+function spotCovered() {
+  if (!currentCard || !currentCard.pinned) return true;
+  const r = resolveSpotRate(currentCard.lat, currentCard.lng, `${currentCard.title}, ${currentCard.address}`);
+  return !!(r && r.mode === 'spot');
+}
+function renderCardRate() {
+  const c = currentCard;
+  if (!c) return;
+  const r = c.rateData ? {loc: c.rateData, mode: 'area'} : resolveSpotRate(c.lat, c.lng, `${c.title}, ${c.address}`);
+  if (r) renderRateDetails(r.loc, r.mode, r.km);
+  else { currentSelectedRateData = null; rateDetailsBox.classList.add('hidden'); }
+}
 function showInfoCard(title, address, lat, lng, rateData = null) {
   currentFocusedCoords = [lat, lng];
+  currentCard = {title, address, lat, lng, rateData, pinned: !rateData};
   infoTitle.textContent = title || 'Pinned location';
   infoAddress.textContent = address || 'Address unavailable';
   infoCoords.textContent = `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
-  const resolved = rateData || findNearestLocalityRate(lat, lng, 2.5);
-  if (resolved) renderRateDetails(resolved, !rateData);
-  else { currentSelectedRateData = null; rateDetailsBox.classList.add('hidden'); }
+  renderCardRate();
   infoCard.classList.remove('hidden');
   if (typeof checkCell === 'function') checkCell(lat, lng);
 }
@@ -268,15 +302,18 @@ function updatePlotCostEstimate() {
   const gaj = Math.max(0, parseFloat(plotGajInput.value) || 0);
   plotEstCost.textContent = formatCompactINR(gaj * currentSelectedRateData.avgRate);
 }
-function renderRateDetails(loc, isNearby) {
-  currentSelectedRateData = loc;
+function renderRateDetails(loc, mode = 'area', km = 0) {
+  const neighbour = mode === 'neighbour';
+  currentSelectedRateData = neighbour ? null : loc;
   const tier = getRateTier(loc.avgRate);
-  rateLabel.textContent = isNearby ? `Nearest area: ${loc.name}` : 'Asking rate';
+  rateLabel.textContent = neighbour ? `Not this spot · ${loc.name}, ${km < 1 ? Math.round(km * 1000) + ' m' : km.toFixed(1) + ' km'} away`
+    : mode === 'spot' && currentCard && normName(loc.name) !== normName(currentCard.title) ? `Asking rate · ${loc.name}` : 'Asking rate';
   rateTierBadge.textContent = tier.label;
   rateTierBadge.className = `text-[10px] font-semibold px-2 py-0.5 rounded-full ${tier.badgeClass}`;
   rateRangeText.textContent = loc.minRate === loc.maxRate ? `${formatINR(loc.minRate)} / gaj` : `${formatINR(loc.minRate)} – ${formatINR(loc.maxRate)} / gaj`;
   rateSqftText.textContent = `Avg ${formatINR(loc.avgRate / 9)} / sq ft`;
-  rateSourceText.textContent = (loc.kind === 'plots' ? 'From plot listings.' : 'Estimated from all property listings.') + (loc.thin ? ' Only one or two listings found.' : '') +
+  rateSourceText.textContent = (neighbour ? "This is a neighbouring area's rate, not this spot's. Rates can differ a lot between sectors. " : '') +
+    (loc.kind === 'plots' ? 'From plot listings.' : 'Flat and house prices converted at 9 sq ft per gaj. Not a land rate: plots are often priced very differently.') + (loc.thin ? ' Only one or two listings found.' : '') +
     (loc.confidence ? ` Confidence: ${loc.confidence}.` : '') + (loc.listedAt ? ` Newest listing ${formatListedAt(loc.listedAt)}.` : '');
   if (loc.sources && loc.sources.length) {
     rateSourceText.append(' Sources: ');
@@ -289,6 +326,8 @@ function renderRateDetails(loc, isNearby) {
   rateDisclaimer.textContent = loc.live
     ? `Sellers' asking prices found online on ${new Date(loc.fetchedAt).toLocaleDateString('en-IN', {day: 'numeric', month: 'short', year: 'numeric'})}${loc.modelName ? ` by ${loc.modelName}` : ''}. Deals usually close lower. Pin spots are approximate. 1 gaj = 9 sq ft.`
     : SEED_DISCLAIMER;
+  // No plot value for a neighbour's rate, so it can't be read as this spot's price.
+  plotCostRow.classList.toggle('hidden', neighbour);
   updatePlotCostEstimate();
   rateDetailsBox.classList.remove('hidden');
 }
@@ -353,7 +392,7 @@ function addRatePill(loc) {
   const tier = getRateTier(loc.avgRate);
   L.circle([loc.lat, loc.lng], {radius: 420, color: tier.color, weight: 1, opacity: .45, fillColor: tier.color, fillOpacity: .12, interactive: false}).addTo(propertyRateLayer);
   const icon = L.divIcon({
-    html: `<div class="rate-pill-marker${loc.thin || loc.confidence === 'low' ? ' thin' : ''}${loc.live ? ' live' : ''}" style="background-color:${tier.color}">₹${Math.round(loc.avgRate / 1000)}k</div>`,
+    html: `<div class="rate-pill-marker${loc.thin || loc.confidence === 'low' || loc.kind !== 'plots' ? ' thin' : ''}${loc.live ? ' live' : ''}" style="background-color:${tier.color}">₹${Math.round(loc.avgRate / 1000)}k</div>`,
     className: '', iconSize: [0, 0], iconAnchor: [0, 0]
   });
   const m = L.marker([loc.lat, loc.lng], {icon}).addTo(propertyRateLayer);
@@ -377,6 +416,19 @@ const CELL_DEG = 0.025, LIVE_MIN_ZOOM = 12, POLL_MS = 6000, MAX_POLLS = 50;
 const cellStates = new Map(); // cell -> 'checking' | 'none' | 'pending' | 'done' | 'error'
 const cellModels = new Map(); // cell -> model id of the saved result
 const cellVersions = new Map(); // cell -> data version of the saved result (2 = has circle rates)
+const cellSpots = new Map(); // cell -> pinned spots already looked up there
+let pendingSpot = null; // the pinned spot of the lookup running now, if any
+const spotTried = (cell, lat, lng) => (cellSpots.get(cell) || []).some(t => getDistanceKm(t.lat, t.lng, lat, lng) < 0.3);
+// The card's button: the cell's own action, or a lookup for the pinned spot when no saved area is that spot.
+function cardAction() {
+  const f = currentFocusedCoords;
+  if (!f) return null;
+  const cell = cellFor(f[0], f[1]);
+  const a = lookupAction(cell);
+  if (a) return a;
+  if (cellStates.get(cell) === 'done' && currentCard && currentCard.pinned && !spotCovered() && !spotTried(cell, f[0], f[1])) return 'spot';
+  return null;
+}
 const DATA_VERSION = 2;
 const selectedModel = () => modelSelect.value;
 // What a button would do for a cell: 'get', 'refresh' (saved with another model),
@@ -391,6 +443,7 @@ function lookupAction(cell) {
 function actionLabel(action, fallback) {
   if (action === 'refresh') return `Refresh with ${MODEL_NAMES[selectedModel()]}`;
   if (action === 'upgrade') return 'Refresh to add circle rates';
+  if (action === 'spot') return 'Get rates for this spot';
   return fallback;
 }
 let liveAvailable = true, liveEnabled = false, remainingToday = null, liveTimer = null;
@@ -414,7 +467,7 @@ function refreshRateButtons() {
   getRatesText.textContent = noneLeft ? "Today's lookups are used up" :
     actionLabel(action, 'Get rates for this area') + left;
   const f = currentFocusedCoords;
-  const infoAction = f ? lookupAction(cellFor(f[0], f[1])) : null;
+  const infoAction = cardAction();
   infoGetRatesBtn.classList.toggle('hidden', !(usable && f && !infoCard.classList.contains('hidden') && infoAction && !noneLeft));
   infoGetRatesBtn.textContent = actionLabel(infoAction, 'Get rates here');
 }
@@ -458,10 +511,13 @@ function mergeLiveAreas(data, cell) {
   }
   return added;
 }
-async function callRates(method, lat, lng) {
+async function callRates(method, lat, lng, spot = null) {
   const opts = {credentials: 'same-origin', headers: {'Accept': 'application/json'}};
   let url = '/api/rates';
-  if (method === 'POST') { opts.method = 'POST'; opts.headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify({lat: +lat.toFixed(5), lng: +lng.toFixed(5), model: selectedModel()}); }
+  if (method === 'POST') {
+    opts.method = 'POST'; opts.headers['Content-Type'] = 'application/json';
+    opts.body = JSON.stringify({lat: +lat.toFixed(5), lng: +lng.toFixed(5), model: selectedModel(), ...(spot ? {spot} : {})});
+  }
   else url += `?lat=${lat.toFixed(5)}&lng=${lng.toFixed(5)}`;
   const res = await fetch(url, opts);
   if (res.status === 404 || res.status === 405) { liveAvailable = false; return null; } // static hosting, no API
@@ -479,9 +535,15 @@ function handleCellData(cell, lat, lng, data, polls, announce) {
     cellStates.set(cell, 'done');
     if (data.requestedModel || data.model) cellModels.set(cell, data.requestedModel || data.model);
     cellVersions.set(cell, Number(data.version) || 1);
-    updateLiveStatus();
+    if (Array.isArray(data.spots)) cellSpots.set(cell, data.spots.filter(t => Number.isFinite(t.lat) && Number.isFinite(t.lng)));
+    const spot = pendingSpot && cellFor(pendingSpot.lat, pendingSpot.lng) === cell ? pendingSpot : null;
+    if (spot) { pendingSpot = null; if (!spotTried(cell, spot.lat, spot.lng)) cellSpots.set(cell, [...(cellSpots.get(cell) || []), spot]); }
     const added = mergeLiveAreas(data, cell);
-    if (announce) showToast(added ? `Found rates for ${added} more area${added > 1 ? 's' : ''}` : 'No new plot listings found for this area', added ? 'success' : undefined);
+    if (currentCard && currentCard.pinned && !infoCard.classList.contains('hidden')) renderCardRate();
+    updateLiveStatus();
+    if (announce && spot && !(currentCard && getDistanceKm(currentCard.lat, currentCard.lng, spot.lat, spot.lng) < 0.05 && spotCovered())) {
+      showToast("Couldn't find listings for this exact spot. The nearest area is shown as a neighbour.", 'error');
+    } else if (announce) showToast(added ? `Found rates for ${added} more area${added > 1 ? 's' : ''}` : 'No new plot listings found for this area', added ? 'success' : undefined);
     return;
   }
   if (data.status === 'pending') {
@@ -510,18 +572,28 @@ async function checkCell(lat, lng) {
   try { data = await callRates('GET', lat, lng); } catch {}
   handleCellData(cell, lat, lng, data, 0, false);
 }
-// Spends a lookup: only from the buttons.
-async function lookupCell(lat, lng) {
+// Spends a lookup: only from the buttons. spot = the pinned point, so the lookup
+// covers that locality first (and adds to the cell's saved areas).
+async function lookupCell(lat, lng, spot = null) {
   if (!liveAvailable) return;
   const cell = cellFor(lat, lng);
-  if (!lookupAction(cell)) return;
+  if (!lookupAction(cell) && !spot) return;
   cellStates.set(cell, 'pending'); updateLiveStatus();
+  pendingSpot = spot;
   let data = null;
-  try { data = await callRates('POST', lat, lng); } catch {}
+  try { data = await callRates('POST', lat, lng, spot); } catch {}
   handleCellData(cell, lat, lng, data, 0, true);
 }
 getRatesBtn.addEventListener('click', () => { const c = map.getCenter(); lookupCell(c.lat, c.lng); });
-infoGetRatesBtn.addEventListener('click', () => { if (currentFocusedCoords) lookupCell(currentFocusedCoords[0], currentFocusedCoords[1]); });
+infoGetRatesBtn.addEventListener('click', () => {
+  const f = currentFocusedCoords;
+  if (!f) return;
+  const action = cardAction();
+  if (!action) return;
+  // Any lookup from a pinned card names the pin, so that locality is looked up first.
+  const spot = currentCard && currentCard.pinned ? {lat: +f[0].toFixed(5), lng: +f[1].toFixed(5), name: String(currentCard.address || currentCard.title || '').slice(0, 80)} : null;
+  lookupCell(f[0], f[1], spot);
+});
 map.on('movestart', () => getRatesBtn.classList.add('hidden'));
 map.on('moveend', () => {
   clearTimeout(liveTimer);

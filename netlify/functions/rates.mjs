@@ -4,7 +4,7 @@
 import { getStore } from "@netlify/blobs";
 import { isAuthenticated, getSigningKey, workerToken, WORKER_PATH } from "../lib/auth.mjs";
 import {
-  cellFor, parseCell, parseLatLng, todayKey, pickModel, DATA_VERSION,
+  cellFor, parseCell, parseLatLng, todayKey, pickModel, DATA_VERSION, parseSpot, coversSpot, distanceKm,
   CACHE_DAYS, PENDING_MINUTES, ERROR_RETRY_MINUTES,
 } from "../lib/rates-core.mjs";
 
@@ -21,12 +21,13 @@ export async function handleRates(req, { env, store, now = Date.now(), fetchImpl
 
   const url = new URL(req.url);
   let params = url.searchParams;
-  let model = null;
+  let model = null, spotRaw = null;
   if (req.method === "POST") {
     let body = {};
     try { body = await req.json(); } catch { /* handled below */ }
     params = new URLSearchParams({ lat: String(body?.lat ?? ""), lng: String(body?.lng ?? "") });
     model = pickModel(body?.model, env);
+    spotRaw = body?.spot ?? null;
     if (!model) return json({ status: "bad_request", message: "That model isn't allowed." }, 400);
   }
   const point = parseLatLng(params);
@@ -45,10 +46,15 @@ export async function handleRates(req, { env, store, now = Date.now(), fetchImpl
   const entry = await store.get(key, { type: "json", consistency: "strong" });
   const fresh = entry?.status === "done" && now - entry.fetchedAt < CACHE_DAYS * 86400e3;
   // A POST with a different model than the saved result looks the cell up again,
-  // and so does a POST for a result saved before circle rates were added.
+  // and so does a POST for a result saved before circle rates were added, and a POST
+  // for a pinned spot that no saved area covers and that hasn't been tried before.
+  const spot = req.method === "POST" ? parseSpot(spotRaw, center) : null;
   const current = fresh && (entry.data?.version || 1) >= DATA_VERSION;
-  if (fresh && (req.method === "GET" || (entry.requestedModel === model && current))) {
-    return json({ status: "ready", cell, version: 1, ...entry.data, requestedModel: entry.requestedModel || entry.data?.model, fetchedAt: entry.fetchedAt, cached: req.method === "GET", live, remaining });
+  const spots = (fresh && Array.isArray(entry.spots)) ? entry.spots : [];
+  const spotTried = spot && spots.some(t => distanceKm(t.lat, t.lng, spot.lat, spot.lng) < 0.3);
+  const spotNeeded = Boolean(spot && fresh && !coversSpot(entry.data?.areas, spot) && !spotTried);
+  if (fresh && (req.method === "GET" || (entry.requestedModel === model && current && !spotNeeded))) {
+    return json({ status: "ready", cell, version: 1, ...entry.data, spots, requestedModel: entry.requestedModel || entry.data?.model, fetchedAt: entry.fetchedAt, cached: req.method === "GET", live, remaining });
   }
   if (entry?.status === "pending" && now - entry.startedAt < PENDING_MINUTES * 60e3) {
     return json({ status: "pending", cell, startedAt: entry.startedAt, live, remaining }, 202);
@@ -64,7 +70,7 @@ export async function handleRates(req, { env, store, now = Date.now(), fetchImpl
     return json({ status: "limit", cell, live, remaining: 0, message: `Today's limit of ${limit} new lookups is used up.` }, 429);
   }
   await store.setJSON(usageKey, { count: usage.count + 1 });
-  await store.setJSON(key, { status: "pending", startedAt: now, requestedModel: model, previous: fresh ? entry : undefined });
+  await store.setJSON(key, { status: "pending", startedAt: now, requestedModel: model, previous: fresh ? entry : undefined, spot: spot || undefined });
 
   const signingKey = await getSigningKey(env);
   try {

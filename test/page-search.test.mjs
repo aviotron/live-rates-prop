@@ -121,3 +121,45 @@ test("page search: rate areas at once, Photon near the map, races, fallbacks, En
     assert.match(p.rows()[0], /Go to coordinates/);
   } finally { p.close(); }
 });
+
+test("pinned spot: a neighbour's rate is labelled as such, and the spot can be looked up", { timeout: 30000 }, async () => {
+  const PIN = { lat: 28.70684, lng: 77.126 };
+  const S14 = { name: "Sector 14 Rohini", lat: 28.7195, lng: 77.1335, minRate: 165600, maxRate: 166500, kind: "estimate", thin: false, confidence: "low", sources: ["https://www.99acres.com/a"], circleRate: null, circleNote: "" };
+  const S8 = { name: "Sector 8, Rohini", lat: 28.7075, lng: 77.1262, minRate: 280000, maxRate: 350000, kind: "plots", thin: false, confidence: "medium", listedAt: "2026-12", sources: ["https://www.99acres.com/b"], circleRate: null, circleNote: "Not found" };
+  const ready = areas => ({ status: "ready", version: 2, requestedModel: "claude-opus-5-5", fetchedAt: Date.now(), live: true, remaining: 5, spots: [], areas });
+  let looked = false, postBody = null;
+  const server = async (u, opts = {}) => {
+    if (u.startsWith("/api/rates")) {
+      if (opts.method === "POST") { postBody = JSON.parse(opts.body); looked = true; return ok(ready([S8, S14])); }
+      return ok(looked ? ready([S8, S14]) : ready([S14]));
+    }
+    if (u.includes("photon.komoot.io")) return ok({ features: [{ geometry: { coordinates: [PIN.lng, PIN.lat] }, properties: { name: "Rohini", district: "Sector 8", city: "Delhi", state: "Delhi", countrycode: "IN" } }] });
+    return { ok: false, status: 500, json: async () => ({}) };
+  };
+  const p = loadPage(server);
+  try {
+    await sleep(600);
+    p.type("Rohini"); await sleep(800);
+    // Rows: the saved "Sector 14 Rohini" rate area, then the place "Rohini" (Sector 8).
+    const rows = [...p.$("search-results").querySelectorAll("button")];
+    assert.match(rows[0].textContent, /Sector 14 Rohini/);
+    rows.find(b => b.textContent.trim().startsWith("Rohini")).click();
+    await sleep(1500);
+    assert.equal(p.$("info-title").textContent, "Rohini");
+    assert.match(p.$("rate-label").textContent, /^Not this spot · Sector 14 Rohini, 1\.\d km away$/);
+    assert.match(p.$("rate-source-text").textContent, /neighbouring area's rate, not this spot's/);
+    assert.match(p.$("rate-source-text").textContent, /Not a land rate/);
+    assert.equal(p.$("plot-cost-row").classList.contains("hidden"), true, "no plot value from a neighbour's rate");
+    const btn = p.$("info-get-rates-btn");
+    assert.equal(btn.classList.contains("hidden"), false);
+    assert.equal(btn.textContent, "Get rates for this spot");
+    btn.click();
+    await sleep(300);
+    assert.equal(postBody.spot.lat, PIN.lat);
+    assert.equal(postBody.spot.lng, PIN.lng);
+    assert.equal(p.$("rate-label").textContent, "Asking rate · Sector 8, Rohini");
+    assert.match(p.$("rate-range-text").textContent, /2,80,000/);
+    assert.equal(p.$("plot-cost-row").classList.contains("hidden"), false);
+    assert.equal(p.$("info-get-rates-btn").classList.contains("hidden"), true);
+  } finally { p.close(); }
+});

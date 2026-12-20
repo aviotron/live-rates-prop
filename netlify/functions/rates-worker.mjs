@@ -3,7 +3,7 @@
 // retry it and spend the API key twice.
 import { getStore } from "@netlify/blobs";
 import { getSigningKey, workerToken, safeEqual } from "../lib/auth.mjs";
-import { parseCell, extractJson, validateResult, MODELS, DATA_VERSION, todayKey } from "../lib/rates-core.mjs";
+import { parseCell, extractJson, validateResult, mergeAreas, MODELS, DATA_VERSION, MAX_SPOTS_PER_CELL, todayKey } from "../lib/rates-core.mjs";
 import * as anthropicProvider from "../lib/llm-anthropic.mjs";
 
 export function getProvider(env) {
@@ -13,10 +13,10 @@ export function getProvider(env) {
   }
 }
 
-async function placeName(lat, lng, fetchImpl) {
+async function placeName(lat, lng, fetchImpl, zoom = 14) {
   try {
     const res = await fetchImpl(
-      `https://nominatim.openstreetmap.org/reverse?format=json&zoom=14&lat=${lat}&lon=${lng}`,
+      `https://nominatim.openstreetmap.org/reverse?format=json&zoom=${zoom}&accept-language=en&lat=${lat}&lon=${lng}`,
       { headers: { "user-agent": "live-rates-prop/1.0 (Netlify function)", accept: "application/json" }, signal: AbortSignal.timeout(8000) },
     );
     if (!res.ok) return "";
@@ -37,16 +37,25 @@ export async function handleWorker(req, { env, store, now = () => Date.now(), fe
   const pending = await store.get(key, { type: "json", consistency: "strong" });
   try {
     const place = await placeName(center.lat, center.lng, fetchImpl);
+    // A pinned spot: name its neighbourhood (zoom 17) so the model looks that locality up first.
+    const spot = pending?.spot && Number.isFinite(pending.spot.lat) ? pending.spot : null;
+    const focus = spot ? { lat: spot.lat, lng: spot.lng, place: (await placeName(spot.lat, spot.lng, fetchImpl, 17)) || spot.name || "" } : null;
     const p = provider ?? getProvider(env);
-    const { text, seenUrls, model: usedModel } = await p.research({ ...center, place, model, today: todayKey(now()) }, env, client);
+    const { text, seenUrls, model: usedModel } = await p.research({ ...center, place, model, today: todayKey(now()), focus }, env, client);
     const raw = extractJson(text);
     if (!raw) throw new Error("could not read the model's answer");
     const data = validateResult(raw, center, seenUrls, now());
+    // A spot lookup adds to the saved areas instead of replacing them.
+    const prev = pending?.previous?.status === "done" ? pending.previous : null;
+    const keepPrev = spot && prev && (prev.data?.version || 1) >= DATA_VERSION;
+    const areas = keepPrev ? mergeAreas(data.areas, prev.data?.areas) : data.areas;
+    const spots = spot ? [...((keepPrev && prev.spots) || []), { lat: spot.lat, lng: spot.lng, at: now() }].slice(-MAX_SPOTS_PER_CELL) : [];
     await store.setJSON(key, {
       status: "done",
       fetchedAt: now(),
       requestedModel: model,
-      data: { version: DATA_VERSION, center, place, model: usedModel || model, modelName: MODELS[usedModel] || MODELS[model], summary: data.summary, areas: data.areas },
+      spots,
+      data: { version: DATA_VERSION, center, place, model: usedModel || model, modelName: MODELS[usedModel] || MODELS[model], summary: data.summary, areas },
     });
   } catch (err) {
     console.error("rates lookup failed", cell, err);
