@@ -146,31 +146,38 @@ test("pinned spot: a neighbour's rate is labelled as such, and the spot can be l
     rows.find(b => b.textContent.trim().startsWith("Rohini")).click();
     await sleep(1500);
     assert.equal(p.$("info-title").textContent, "Rohini");
-    assert.match(p.$("rate-label").textContent, /^Not this spot · Sector 14 Rohini, 1\.\d km away$/);
-    assert.match(p.$("rate-source-text").textContent, /neighbouring area's rate, not this spot's/);
-    assert.match(p.$("rate-source-text").textContent, /Not a land rate/);
+    assert.match(p.$("rate-label").textContent, /^Neighbour · Sector 14 Rohini, 1\.\d km$/);
+    assert.equal(p.$("rate-range-text").textContent, "₹1.66–1.67 L");
+    // The explanation sits behind the (i) button.
+    p.$("rate-details-box").querySelector(".info-i").click();
+    assert.match(p.$("info-pop").textContent, /No rate has been found for this exact spot yet/);
+    assert.match(p.$("info-pop").textContent, /not a land rate/);
+    assert.equal(p.$("sheet-details").classList.contains("hidden"), true, "details start collapsed");
     assert.equal(p.$("plot-cost-row").classList.contains("hidden"), false, "the 100 gaj value shows, labelled as the neighbour's");
-    assert.equal(p.$("plot-est-label").textContent, "Est. at Sector 14 Rohini's rate");
+    assert.equal(p.$("plot-est-label").textContent, "at Sector 14 Rohini's rate");
     assert.equal(p.$("plot-gaj-input").value, "100");
     assert.equal(p.$("plot-est-cost").textContent, "₹1.66 Cr");
     assert.equal(p.$("plot-circle-line").classList.contains("hidden"), true, "no circle value without a circle rate");
     const btn = p.$("info-get-rates-btn");
     assert.equal(btn.classList.contains("hidden"), false);
-    assert.equal(btn.textContent, "Get rates for this spot");
+    assert.equal(btn.textContent, "Rates for this spot");
     btn.click();
     await sleep(300);
     assert.equal(postBody.spot.lat, PIN.lat);
     assert.equal(postBody.spot.lng, PIN.lng);
-    assert.equal(p.$("rate-label").textContent, "Asking rate · Sector 8, Rohini");
-    assert.match(p.$("rate-range-text").textContent, /2,80,000/);
+    assert.equal(p.$("rate-label").textContent, "Sector 8, Rohini · plots · medium confidence");
+    assert.equal(p.$("rate-range-text").textContent, "₹2.8–3.5 L");
     assert.equal(p.$("plot-cost-row").classList.contains("hidden"), false);
-    assert.equal(p.$("plot-est-label").textContent, "Est. value (mid)");
+    assert.equal(p.$("plot-est-label").textContent, "");
     assert.equal(p.$("plot-est-cost").textContent, "₹3.15 Cr");
     assert.equal(p.$("plot-circle-line").classList.contains("hidden"), false);
-    assert.equal(p.$("plot-circle-cost").textContent, "₹1.10 Cr");
+    assert.equal(p.$("plot-circle-cost").textContent, "₹1.10 Cr for 100 gaj");
+    p.$("sheet-toggle").click();
+    assert.equal(p.$("sheet-details").classList.contains("hidden"), false);
+    assert.equal(p.$("circle-rate-text").textContent, "₹1–1.2 L (2023)");
     p.$("plot-gaj-input").value = "200"; p.$("plot-gaj-input").dispatchEvent(new p.w.Event("input"));
     assert.equal(p.$("plot-est-cost").textContent, "₹6.30 Cr");
-    assert.equal(p.$("plot-circle-cost").textContent, "₹2.20 Cr");
+    assert.equal(p.$("plot-circle-cost").textContent, "₹2.20 Cr for 200 gaj");
     assert.equal(p.$("info-get-rates-btn").classList.contains("hidden"), true);
   } finally { p.close(); }
 });
@@ -220,5 +227,26 @@ test("model picker: OpenRouter appears when its key is set; browse, search, pick
     assert.equal(btn.classList.contains("hidden"), false);
     btn.click(); await sleep(100);
     assert.equal(postBody.model, "openrouter:google/gemini-2.5-pro");
+  } finally { p.close(); }
+});
+
+test("search: a place named exactly what you typed beats a similar name near the map", { timeout: 20000 }, async () => {
+  const server = async (u) => {
+    if (u.startsWith("/api/rates")) return { ok: false, status: 404, json: async () => ({}) };
+    if (u.includes("photon.komoot.io")) return ok({ features: [
+      { geometry: { coordinates: [78.09, 27.9] }, properties: { name: "Rishi Kesh Medical Store", city: "Aligarh", countrycode: "IN" } },
+      { geometry: { coordinates: [78.2676, 30.0869] }, properties: { name: "Rishikesh", state: "Uttarakhand", countrycode: "IN" } },
+    ] });
+    return { ok: false, status: 500, json: async () => ({}) };
+  };
+  const p = loadPage(server);
+  try {
+    await sleep(600);
+    p.type("Rishikesh"); await sleep(700);
+    assert.match(p.rows()[0], /^RishikeshRishikesh, Uttarakhand/);
+    p.$("search-input").dispatchEvent(new p.w.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await sleep(100);
+    assert.equal(p.$("info-title").textContent, "Rishikesh");
+    assert.equal(p.$("info-address").textContent, "Uttarakhand", "the address line doesn't repeat the name");
   } finally { p.close(); }
 });

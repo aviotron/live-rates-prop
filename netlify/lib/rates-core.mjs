@@ -101,12 +101,12 @@ Return between 0 and 10 localities. For each, give:
 - the date of the newest listing you used, as YYYY-MM-DD or YYYY-MM, or null if the pages don't show dates;
 - your confidence in the asking range: "high" (several recent plot listings agree), "medium" or "low" (few, old, undated or converted figures);
 - a short plain note (under 15 words) and the URLs of the pages the asking figures came from;
-- the circle rate: the lowest and highest residential rate for that locality exactly as published, its unit ("sqm", "sqyd" or "sqft"), the year or date it took effect as written on the page, and the URL of the page you read it on. If you can't find it on a government or major news page, set circle_rate to null and give a short reason in circle_rate_reason.
+- the circle rate: the lowest and highest residential rate for that locality exactly as published, its unit ("sqm", "sqyd" or "sqft"), the year or date it took effect as written on the page, the locality, ward or mohalla name the page gives that figure for (copied as written), and the URL of the page you read it on. Only give a figure the page states for this locality by name; a city-wide, highest-in-city or other area's figure doesn't count. If you can't find one, set circle_rate to null and give a short reason in circle_rate_reason.
 
 If you find nothing reliable, return an empty list and say why in "summary".
 
 End your reply with the JSON alone between <json> and </json>, in exactly this shape:
-<json>{"summary": "one sentence", "areas": [{"name": "", "lat": 0, "lng": 0, "min_per_gaj": 0, "max_per_gaj": 0, "kind": "plots", "listings": 0, "listing_date": "2026-11", "confidence": "medium", "note": "", "sources": ["https://..."], "circle_rate": {"min": 0, "max": 0, "unit": "sqm", "effective": "2024-08-01", "source": "https://..."}, "circle_rate_reason": ""}]}</json>`;
+<json>{"summary": "one sentence", "areas": [{"name": "", "lat": 0, "lng": 0, "min_per_gaj": 0, "max_per_gaj": 0, "kind": "plots", "listings": 0, "listing_date": "2026-11", "confidence": "medium", "note": "", "sources": ["https://..."], "circle_rate": {"min": 0, "max": 0, "unit": "sqm", "effective": "2024-08-01", "locality": "", "source": "https://..."}, "circle_rate_reason": ""}]}</json>`;
 }
 
 /** Pull the JSON object out of the model's final text. */
@@ -177,7 +177,28 @@ export function parseListingDate(v) {
  * the figure came with a unit we know and a source page that came back from the search
  * and is a government or listed news page.
  */
-export function validateCircleRate(raw, reason, isSeen, nowMs) {
+// Words that don't tell one locality from another.
+const GENERIC = new Set(["road", "rd", "marg", "nagar", "colony", "sector", "sec", "phase", "block", "extension", "extn", "ext",
+  "enclave", "vihar", "puram", "gali", "mohalla", "ward", "area", "city", "town", "the", "of", "and", "near", "new", "old",
+  "east", "west", "north", "south", "main", "chowk", "gate", "bazar", "bazaar", "market", "village", "gram", "tehsil", "district"]);
+const locTokens = s => String(s || "").toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "")
+  .replace(/[^a-z0-9\u0900-\u097f]+/g, " ").trim().split(" ").filter(Boolean);
+/**
+ * Does the locality a circle rate was published for name this area? They must share a
+ * distinctive word (not "road", "nagar", ...), and any sector or block numbers must agree.
+ */
+export function localityMatches(areaName, locality) {
+  const a = locTokens(areaName), l = locTokens(locality);
+  if (!a.length || !l.length) return false;
+  const words = t => t.filter(w => !GENERIC.has(w) && !/^\d+$/.test(w) && w.length >= 3);
+  const nums = t => t.filter(w => /^\d+$/.test(w)).sort().join(",");
+  const aw = words(a), lw = words(l);
+  if (!aw.some(w => lw.includes(w))) return false;
+  const an = nums(a), ln = nums(l);
+  return !an || !ln || an === ln;
+}
+
+export function validateCircleRate(raw, reason, isSeen, nowMs, areaName = "") {
   const note = cleanText(reason, 120);
   if (raw === null || raw === undefined || typeof raw !== "object") {
     return { circleRate: null, circleNote: note || "Not found in this search." };
@@ -187,6 +208,10 @@ export function validateCircleRate(raw, reason, isSeen, nowMs) {
   if (!isTrustedCircleSource(source)) return { circleRate: null, circleNote: "A figure came back from a page that isn't a government or major news site, so it was left out." };
   const unit = normaliseUnit(raw.unit);
   if (!unit) return { circleRate: null, circleNote: "A figure came back without a clear unit, so it was left out." };
+  const locality = cleanText(raw.locality, 60);
+  if (areaName && !localityMatches(areaName, locality)) {
+    return { circleRate: null, circleNote: locality ? `The figure found was for ${locality}, not this area.` : "The figure found didn't name this area, so it was left out." };
+  }
   let lo = Number(raw.min), hi = Number(raw.max);
   if (!Number.isFinite(lo) && Number.isFinite(hi)) lo = hi;
   if (!Number.isFinite(hi) && Number.isFinite(lo)) hi = lo;
@@ -200,7 +225,7 @@ export function validateCircleRate(raw, reason, isSeen, nowMs) {
   const thisYear = new Date(nowMs).getUTCFullYear();
   if (year && year > thisYear + 1) return { circleRate: null, circleNote: "The figure found had a date in the future, so it was left out." };
   return {
-    circleRate: { minPerGaj, maxPerGaj, unit: "gaj", original: { min: lo, max: hi, unit }, effective, year, source, official: hostOf(source).endsWith(".gov.in") || hostOf(source).endsWith(".nic.in") },
+    circleRate: { minPerGaj, maxPerGaj, unit: "gaj", original: { min: lo, max: hi, unit }, effective, year, locality, source, official: hostOf(source).endsWith(".gov.in") || hostOf(source).endsWith(".nic.in") },
     circleNote: "",
   };
 }
@@ -250,7 +275,7 @@ export function validateResult(raw, center, seenUrls, nowMs = Date.now()) {
     // Thin data, flat prices standing in for land, or a range so tight it's likely one listing.
     const tight = hi > 0 && (hi - lo) / hi < 0.03 && !(Number.isFinite(listings) && listings > 2);
     if (thin || kind === "estimate" || tight) confidence = "low";
-    const { circleRate, circleNote } = validateCircleRate(a.circle_rate, a.circle_rate_reason, isSeen, nowMs);
+    const { circleRate, circleNote } = validateCircleRate(a.circle_rate, a.circle_rate_reason, isSeen, nowMs, name);
     out.areas.push({
       name,
       lat: round(lat, 5), lng: round(lng, 5),

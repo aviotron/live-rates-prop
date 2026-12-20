@@ -90,15 +90,19 @@ test("circle rates that can't be traced or trusted are dropped with a reason", (
 
 test("validateResult: confidence, listing date, stale listings dropped, circle rate attached", () => {
   const raw = { summary: "s", areas: [
-    area({ circle_rate: { min: 26000, max: 26000, unit: "sqm", effective: "2024-08-01", source: GOV } }),
+    area({ circle_rate: { min: 26000, max: 26000, unit: "sqm", effective: "2024-08-01", locality: "Civil Lines (Ward 12)", source: GOV } }),
+    area({ name: "Quarsi", lat: 27.9045, circle_rate: { min: 84000, max: 100000, unit: "sqm", effective: "2025", locality: "Aligarh city", source: NEWS } }),
     area({ name: "Stale", lat: 27.905, listing_date: "2026-03-01" }),                          // older than 6 months
     area({ name: "Month only", lat: 27.906, listing_date: "2026-06", confidence: "weird", circle_rate: null, circle_rate_reason: "No list online" }),
     area({ name: "Undated", lat: 27.907, listing_date: null, listings: 2, confidence: "high" }),
     area({ name: "Fake circle", lat: 27.908, circle_rate: { min: 9000, max: 9000, unit: "sqyd", source: BLOG } }),
   ] };
   const out = validateResult(raw, centre, seen, NOW);
-  assert.deepEqual(out.areas.map(a => a.name), ["Civil Lines", "Month only", "Undated", "Fake circle"]);
-  const [cl, mo, un, fake] = out.areas;
+  assert.deepEqual(out.areas.map(a => a.name), ["Civil Lines", "Quarsi", "Month only", "Undated", "Fake circle"]);
+  const [cl, qu, mo, un, fake] = out.areas;
+  assert.equal(qu.circleRate, null, "a city-wide figure isn't attached to Quarsi");
+  assert.equal(qu.circleNote, "The figure found was for Aligarh city, not this area.");
+  assert.equal(cl.circleRate.locality, "Civil Lines (Ward 12)");
   assert.equal(cl.confidence, "high");
   assert.equal(cl.listedAt, "2026-11-02");
   assert.equal(cl.circleRate.minPerGaj, 21739);
@@ -173,7 +177,7 @@ test("old cache entries still read, and a same-model POST refreshes them to get 
   const provider = { async research({ lat, lng, today }) {
     assert.equal(today, "2026-12-20");
     return { model: "claude-opus-5-5", seenUrls: new Set([LISTING, GOV]),
-      text: `<json>${JSON.stringify({ summary: "new", areas: [area({ lat, lng, circle_rate: { min: 26000, max: 26000, unit: "sqm", effective: "2024", source: GOV } })] })}</json>` };
+      text: `<json>${JSON.stringify({ summary: "new", areas: [area({ lat, lng, circle_rate: { min: 26000, max: 26000, unit: "sqm", effective: "2024", locality: "Civil Lines", source: GOV } })] })}</json>` };
   } };
   await handleWorker(new Request("https://x/w", { method: "POST", body: JSON.stringify(calls[0]) }),
     { env, store, provider, fetchImpl: async () => new Response("{}"), now: () => now });
@@ -283,4 +287,15 @@ test("no daily limit unless DAILY_LOOKUP_LIMIT is set; searches have only a high
   await research({ lat: 1, lng: 2 }, { ANTHROPIC_API_KEY: "k" }, client);
   assert.equal(requests[0].tools[0].max_uses, 25);
   assert.equal(requests[0].tools[1].max_uses, 10);
+});
+
+test("a circle rate's locality must name the area", async () => {
+  const { localityMatches } = await import("../netlify/lib/rates-core.mjs");
+  assert.equal(localityMatches("Quarsi (Kuwarsi)", "Quarsi"), true);
+  assert.equal(localityMatches("Sector 8, Rohini", "Rohini Sector-8"), true);
+  assert.equal(localityMatches("Sector 8, Rohini", "Rohini Sector 14"), false, "sector numbers must agree");
+  assert.equal(localityMatches("Quarsi", "Aligarh city"), false);
+  assert.equal(localityMatches("Ramghat Road", "GT Road"), false, "a shared generic word isn't enough");
+  assert.equal(localityMatches("Swarna Jayanti Nagar", "स्वर्ण जयंती नगर / Swarna Jayanti Nagar"), true);
+  assert.equal(localityMatches("Civil Lines", ""), false);
 });

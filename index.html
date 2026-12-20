@@ -75,7 +75,7 @@ body{font-family:'Inter',sans-serif;overflow:hidden}
 </div>
 
 <!-- Controls -->
-<div class="fixed right-4 bottom-24 sm:bottom-8 z-[1000] flex flex-col gap-2.5 items-end">
+<div id="map-fab" class="fixed right-4 bottom-24 sm:bottom-8 z-[1000] flex flex-col gap-2.5 items-end">
   <div id="layer-menu" class="hidden mb-1 bg-white/95 backdrop-blur-md p-2 rounded-2xl shadow-xl border border-slate-200/80 w-44">
     <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400 px-2.5 py-1">Map style</div>
     <div class="flex flex-col gap-1 mt-1">
@@ -98,51 +98,53 @@ body{font-family:'Inter',sans-serif;overflow:hidden}
 </div>
 
 <!-- Info card -->
-<div id="info-card" class="hidden fixed bottom-4 left-4 right-4 sm:right-auto sm:w-96 max-h-[75vh] overflow-y-auto overscroll-contain z-[1000] bg-white/95 backdrop-blur-md rounded-2xl shadow-2xl border border-slate-200/80 p-4">
-  <div class="flex items-start justify-between gap-3">
-    <div class="flex items-start gap-3 min-w-0">
-      <div class="shrink-0 w-9 h-9 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center mt-0.5"><svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 21s-6-5.686-6-10a6 6 0 1112 0c0 4.314-6 10-6 10z"/><circle cx="12" cy="11" r="2"/></svg></div>
-      <div class="min-w-0">
-        <h3 id="info-title" class="text-sm font-semibold text-slate-900 truncate">Selected location</h3>
-        <p id="info-address" class="text-xs text-slate-500 mt-0.5 line-clamp-2 leading-relaxed"></p>
+<!-- Place sheet: a compact peek (name, rate, plot value, actions); drag up or tap the handle for details. -->
+<div id="info-card" class="hidden fixed inset-x-0 bottom-0 sm:inset-x-auto sm:left-4 sm:bottom-4 sm:w-96 z-[1000] bg-white rounded-t-2xl sm:rounded-2xl shadow-[0_-6px_24px_rgba(15,23,42,0.16)] border border-slate-200/80 flex flex-col" style="padding-bottom:env(safe-area-inset-bottom)">
+  <div id="info-pop" role="tooltip" class="hidden absolute bottom-full left-3 right-3 mb-2 px-3 py-2 rounded-xl bg-slate-900/95 text-white text-[11px] leading-snug shadow-lg"></div>
+  <button id="sheet-handle" type="button" aria-label="Show details" aria-expanded="false" class="w-full pt-2 pb-1.5 flex justify-center touch-none cursor-grab"><span class="w-9 h-1 rounded-full bg-slate-300"></span></button>
+  <div id="sheet-body" class="px-4 pb-3 overflow-y-auto overscroll-contain">
+    <div class="flex items-start gap-2">
+      <div class="min-w-0 flex-1">
+        <h3 id="info-title" class="text-[15px] font-semibold text-slate-900 truncate leading-tight">Selected location</h3>
+        <p id="info-address" class="text-[11px] text-slate-500 truncate mt-0.5"></p>
+      </div>
+      <button id="close-info-btn" type="button" title="Close" aria-label="Close" class="shrink-0 -mr-1 p-1.5 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-full"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" d="M6 18L18 6M6 6l12 12"/></svg></button>
+    </div>
+    <div id="rate-details-box" class="hidden mt-2">
+      <div class="flex items-center gap-1.5">
+        <span id="rate-tier-dot" class="shrink-0 w-2 h-2 rounded-full"></span>
+        <span id="rate-range-text" class="text-[17px] font-bold text-slate-900 tracking-tight"></span>
+        <span class="text-[11px] text-slate-500">/ gaj</span>
+        <button type="button" class="info-i p-0.5 text-slate-400 hover:text-slate-600" data-info="asking" aria-label="About this rate"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path stroke-linecap="round" d="M12 11v5m0-8h.01"/></svg></button>
+      </div>
+      <div id="rate-label" class="text-[11px] font-medium text-slate-500 truncate">Asking rate</div>
+      <div id="plot-cost-row" class="mt-1.5 flex items-center gap-1.5 text-[12px] text-slate-600 flex-wrap">
+        <input id="plot-gaj-input" type="number" inputmode="decimal" min="1" max="100000" value="100" aria-label="Plot size in gaj" class="w-14 px-1.5 py-0.5 text-base sm:text-xs font-semibold text-slate-800 bg-slate-50 border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500/40"/>
+        <span>gaj ≈</span><span id="plot-est-cost" class="font-semibold text-blue-700"></span>
+        <span id="plot-est-label" class="text-[11px] text-slate-400"></span>
       </div>
     </div>
-    <button id="close-info-btn" type="button" title="Close" class="shrink-0 p-1 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-lg"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" d="M6 18L18 6M6 6l12 12"/></svg></button>
-  </div>
-  <div id="rate-details-box" class="hidden mt-3 p-3 rounded-xl bg-slate-50 border border-slate-200/80">
-    <div class="flex items-center justify-between gap-2">
-      <span id="rate-label" class="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Asking rate</span>
-      <span id="rate-tier-badge" class="text-[10px] font-semibold px-2 py-0.5 rounded-full"></span>
+    <div class="mt-2.5 flex items-center gap-1.5">
+      <button id="info-get-rates-btn" type="button" class="hidden h-8 px-3 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold">Get rates</button>
+      <div class="flex-1"></div>
+      <button id="copy-coords-btn" type="button" title="Copy coordinates" aria-label="Copy coordinates" class="w-8 h-8 flex items-center justify-center rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path stroke-linecap="round" d="M5 15V6a2 2 0 012-2h9"/></svg></button>
+      <button id="recenter-marker-btn" type="button" title="Center map here" aria-label="Center map here" class="w-8 h-8 flex items-center justify-center rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path stroke-linecap="round" d="M12 2v3m0 14v3M2 12h3m14 0h3"/></svg></button>
+      <button id="sheet-toggle" type="button" title="Details" aria-label="Show details" class="w-8 h-8 flex items-center justify-center rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600"><svg id="sheet-chevron" class="w-4 h-4 transition-transform" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 15l6-6 6 6"/></svg></button>
     </div>
-    <div class="mt-1 flex items-baseline justify-between gap-2">
-      <div id="rate-range-text" class="text-sm font-bold text-slate-900"></div>
-      <div id="rate-sqft-text" class="text-[11px] font-medium text-slate-500"></div>
-    </div>
-    <p id="rate-source-text" class="text-[10px] text-slate-500 mt-1"></p>
-    <div id="plot-cost-row" class="mt-2.5 pt-2.5 border-t border-slate-200/70">
-      <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
-        <label for="plot-gaj-input" class="text-[11px] font-medium text-slate-600 flex items-center gap-1.5"><span>Plot size:</span>
-          <input id="plot-gaj-input" type="number" inputmode="decimal" min="1" max="100000" value="100" class="w-20 px-2 py-1 text-base sm:text-xs font-semibold text-slate-800 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/40"/><span>gaj</span></label>
-        <div class="text-right"><div id="plot-est-label" class="text-[10px] text-slate-400 leading-none">Est. value (mid)</div><div id="plot-est-cost" class="text-sm font-bold text-blue-700 mt-0.5"></div></div>
+    <div id="sheet-details" class="hidden mt-3 pt-3 border-t border-slate-100 space-y-2.5 text-[11px] text-slate-500">
+      <div id="circle-rate-box" class="hidden">
+        <div class="flex items-center gap-1.5">
+          <span class="font-semibold text-slate-700">Circle rate</span>
+          <button type="button" class="info-i p-0.5 text-slate-400 hover:text-slate-600" data-info="circle" aria-label="About circle rates"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path stroke-linecap="round" d="M12 11v5m0-8h.01"/></svg></button>
+          <span id="circle-rate-text" class="ml-auto font-semibold text-slate-800"></span>
+        </div>
+        <p id="circle-rate-meta" class="mt-0.5"></p>
+        <p id="plot-circle-line" class="hidden mt-0.5">At circle rate: <span id="plot-circle-cost" class="font-semibold text-slate-700"></span></p>
       </div>
-      <div id="plot-circle-line" class="hidden mt-1 flex items-baseline justify-between gap-2 text-[11px] text-slate-500"><span>At circle rate (govt minimum)</span><span id="plot-circle-cost" class="font-semibold text-slate-700"></span></div>
-    </div>
-    <div id="circle-rate-box" class="hidden mt-2 pt-2 border-t border-slate-200/70">
-      <div class="flex items-baseline justify-between gap-2">
-        <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Circle rate (govt)</span>
-        <span id="circle-rate-text" class="text-xs font-bold text-slate-800"></span>
-      </div>
-      <p id="circle-rate-meta" class="text-[10px] text-slate-500 mt-0.5"></p>
-      <p class="text-[10px] text-slate-400 mt-0.5">The government's minimum value for stamp duty and registration. It is not a market price, and deals often close well above it.</p>
-    </div>
-    <p id="rate-disclaimer" class="text-[10px] text-slate-400 mt-1.5">Sellers' asking prices from listings, Dec 2026. Deals usually close lower. Pin spots are approximate. 1 gaj = 9 sq ft.</p>
-  </div>
-  <div class="mt-3 pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
-    <span id="info-coords" class="text-xs font-mono text-slate-500 bg-slate-100 px-2.5 py-1 rounded-lg select-all">0, 0</span>
-    <div class="flex items-center gap-1.5">
-      <button id="info-get-rates-btn" type="button" class="hidden px-2.5 py-1.5 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg">Get rates here</button>
-      <button id="copy-coords-btn" type="button" class="px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg">Copy</button>
-      <button id="recenter-marker-btn" type="button" class="px-2.5 py-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg">Center</button>
+      <p id="rate-source-text"></p>
+      <p id="rate-sqft-text"></p>
+      <p id="rate-disclaimer" class="text-slate-400">Asking prices from listings, Dec 2026.</p>
+      <p class="flex items-center justify-between gap-2"><span id="info-coords" class="font-mono text-slate-400 select-all">0, 0</span><span id="sheet-model" class="text-slate-400 truncate"></span></p>
     </div>
   </div>
 </div>
@@ -221,7 +223,7 @@ const locateBtn=$('locate-btn'), locateIcon=$('locate-icon'), locateSpinner=$('l
 const layerToggleBtn=$('layer-toggle-btn'), layerMenu=$('layer-menu'), layerButtons=document.querySelectorAll('.layer-btn');
 const ratesToggleBtn=$('rates-toggle-btn'), rateLegend=$('rate-legend');
 const infoCard=$('info-card'), infoTitle=$('info-title'), infoAddress=$('info-address'), infoCoords=$('info-coords');
-const rateDetailsBox=$('rate-details-box'), rateLabel=$('rate-label'), rateTierBadge=$('rate-tier-badge'), rateRangeText=$('rate-range-text'), rateSqftText=$('rate-sqft-text'), rateSourceText=$('rate-source-text');
+const rateDetailsBox=$('rate-details-box'), rateLabel=$('rate-label'), rateTierDot=$('rate-tier-dot'), rateRangeText=$('rate-range-text'), rateSqftText=$('rate-sqft-text'), rateSourceText=$('rate-source-text');
 const circleRateBox=$('circle-rate-box'), circleRateText=$('circle-rate-text'), circleRateMeta=$('circle-rate-meta');
 const plotGajInput=$('plot-gaj-input'), plotEstCost=$('plot-est-cost'), plotCostRow=$('plot-cost-row'), plotEstLabel=$('plot-est-label');
 const plotCircleLine=$('plot-circle-line'), plotCircleCost=$('plot-circle-cost');
@@ -250,7 +252,6 @@ try {
   const saved = localStorage.getItem('rates-model');
   if (MODEL_NAMES[saved]) { modelSelect.value = saved; lastModel = saved; }
 } catch {}
-const SEED_DISCLAIMER = rateDisclaimer.textContent;
 
 // ---- Helpers that were missing ----
 function showToast(message, type) {
@@ -334,8 +335,13 @@ function showInfoCard(title, address, lat, lng, rateData = null) {
   infoTitle.textContent = title || 'Pinned location';
   infoAddress.textContent = address || 'Address unavailable';
   infoCoords.textContent = `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+  // One line of address under the name, without repeating the name.
+  const addr = String(address || '');
+  infoAddress.textContent = addr.split(',').map(x => x.trim()).filter(x => x && normName(x) !== normName(title)).slice(0, 3).join(', ') || addr;
   renderCardRate();
+  if (typeof setSheetExpanded === 'function') { setSheetExpanded(false); hideInfoPop(); }
   infoCard.classList.remove('hidden');
+  if (typeof placeFab === 'function') placeFab();
   if (typeof checkCell === 'function') checkCell(lat, lng);
 }
 function getRateTier(avg) {
@@ -355,37 +361,60 @@ function updatePlotCostEstimate() {
   const loc = currentSelectedRateData;
   if (!loc) return;
   const gaj = Math.max(0, parseFloat(plotGajInput.value) || 0);
-  plotEstLabel.textContent = currentRateIsNeighbour ? `Est. at ${loc.name}'s rate` : 'Est. value (mid)';
+  plotEstLabel.textContent = currentRateIsNeighbour ? `at ${loc.name}'s rate` : '';
   plotEstCost.textContent = formatCompactINR(gaj * loc.avgRate);
   const c = loc.live ? loc.circle : null;
   plotCircleLine.classList.toggle('hidden', !c);
-  if (c) plotCircleCost.textContent = formatCompactINR(gaj * (c.minPerGaj + c.maxPerGaj) / 2);
+  if (c) plotCircleCost.textContent = `${formatCompactINR(gaj * (c.minPerGaj + c.maxPerGaj) / 2)} for ${gaj} gaj`;
 }
+// Short money: ₹950, ₹15k, ₹1.66 L, ₹2.5 Cr. A range shares its unit when it can: ₹15k–25k, ₹2.8–3.5 L.
+function moneyParts(n) {
+  if (n >= 1e7) return [+(n / 1e7).toFixed(2), ' Cr'];
+  if (n >= 1e5) return [+(n / 1e5).toFixed(n >= 1e6 ? 1 : 2), ' L'];
+  if (n >= 1e3) return [Math.round(n / 1e3), 'k'];
+  return [Math.round(n), ''];
+}
+function fmtShort(n) { const [v, u] = moneyParts(n); return `₹${v}${u}`; }
+function fmtRange(lo, hi) {
+  if (Math.abs(hi - lo) < 1) return fmtShort(lo);
+  const [a, ua] = moneyParts(lo), [b, ub] = moneyParts(hi);
+  if (ua === ub && ua !== 'k') return `₹${a}–${b}${ua}`;
+  return `₹${a}${ua}–${b}${ub}`;
+}
+const fmtKm = km => km < 1 ? `${Math.round(km * 1000)} m` : `${km.toFixed(1)} km`;
+let infoTexts = {asking: '', circle: ''};
 function renderRateDetails(loc, mode = 'area', km = 0) {
   const neighbour = mode === 'neighbour';
   currentSelectedRateData = loc;
   currentRateIsNeighbour = neighbour;
   const tier = getRateTier(loc.avgRate);
-  rateLabel.textContent = neighbour ? `Not this spot · ${loc.name}, ${km < 1 ? Math.round(km * 1000) + ' m' : km.toFixed(1) + ' km'} away`
-    : mode === 'spot' && currentCard && normName(loc.name) !== normName(currentCard.title) ? `Asking rate · ${loc.name}` : 'Asking rate';
-  rateTierBadge.textContent = tier.label;
-  rateTierBadge.className = `text-[10px] font-semibold px-2 py-0.5 rounded-full ${tier.badgeClass}`;
-  rateRangeText.textContent = loc.minRate === loc.maxRate ? `${formatINR(loc.minRate)} / gaj` : `${formatINR(loc.minRate)} – ${formatINR(loc.maxRate)} / gaj`;
-  rateSqftText.textContent = `Avg ${formatINR(loc.avgRate / 9)} / sq ft`;
-  rateSourceText.textContent = (neighbour ? "This is a neighbouring area's rate, not this spot's. Rates can differ a lot between sectors. " : '') +
-    (loc.kind === 'plots' ? 'From plot listings.' : 'Flat and house prices converted at 9 sq ft per gaj. Not a land rate: plots are often priced very differently.') + (loc.thin ? ' Only one or two listings found.' : '') +
-    (loc.confidence ? ` Confidence: ${loc.confidence}.` : '') + (loc.listedAt ? ` Newest listing ${formatListedAt(loc.listedAt)}.` : '');
+  rateTierDot.style.backgroundColor = tier.color;
+  rateTierDot.title = tier.label;
+  rateRangeText.textContent = fmtRange(loc.minRate, loc.maxRate);
+  const land = loc.kind === 'plots' ? 'plots' : 'flat prices, not land';
+  const conf = loc.confidence ? ` · ${loc.confidence} confidence` : '';
+  if (neighbour) rateLabel.textContent = `Neighbour · ${loc.name}, ${fmtKm(km)}`;
+  else if (mode === 'spot' && currentCard && normName(loc.name) !== normName(currentCard.title)) rateLabel.textContent = `${loc.name} · ${land}${conf}`;
+  else rateLabel.textContent = `Asking · ${land}${conf}`;
+  rateLabel.className = `text-[11px] font-medium truncate ${neighbour ? 'text-amber-700' : 'text-slate-500'}`;
+  // Details
+  rateSourceText.textContent = '';
+  const facts = [];
+  if (loc.thin) facts.push('Based on one or two listings.');
+  if (loc.listedAt) facts.push(`Newest listing ${formatListedAt(loc.listedAt)}.`);
+  if (facts.length) rateSourceText.append(facts.join(' ') + ' ');
   if (loc.sources && loc.sources.length) {
-    rateSourceText.append(' Sources: ');
-    loc.sources.forEach((u, i) => {
-      if (i) rateSourceText.append(', ');
-      rateSourceText.append(sourceLink(u));
-    });
+    rateSourceText.append('Sources: ');
+    loc.sources.forEach((u, i) => { if (i) rateSourceText.append(', '); rateSourceText.append(sourceLink(u)); });
   }
+  rateSqftText.textContent = `≈ ${formatINR(loc.avgRate / 9)} / sq ft at the middle of the range`;
+  const when = loc.live && loc.fetchedAt ? new Date(loc.fetchedAt).toLocaleDateString('en-IN', {day: 'numeric', month: 'short', year: 'numeric'}) : '';
+  rateDisclaimer.textContent = loc.live ? `Found online on ${when}.` : 'From Dec 2026 listings.';
+  $('sheet-model').textContent = loc.live && loc.modelName ? `by ${loc.modelName}` : '';
+  infoTexts.asking = (neighbour ? `No rate has been found for this exact spot yet. This is ${loc.name}'s rate, ${fmtKm(km)} away; rates can differ a lot between sectors. ` : '') +
+    (loc.kind === 'plots' ? "Sellers' asking prices from plot listings. " : 'Flat and house prices converted at 9 sq ft per gaj. This is not a land rate. ') +
+    'Deals usually close lower. Pin spots are approximate. 1 gaj = 9 sq ft.';
   renderCircleRate(loc);
-  rateDisclaimer.textContent = loc.live
-    ? `Sellers' asking prices found online on ${new Date(loc.fetchedAt).toLocaleDateString('en-IN', {day: 'numeric', month: 'short', year: 'numeric'})}${loc.modelName ? ` by ${loc.modelName}` : ''}. Deals usually close lower. Pin spots are approximate. 1 gaj = 9 sq ft.`
-    : SEED_DISCLAIMER;
   updatePlotCostEstimate();
   rateDetailsBox.classList.remove('hidden');
 }
@@ -404,25 +433,27 @@ function formatListedAt(s) {
 const UNIT_LABELS = {sqm: 'sq m', sqyd: 'sq yd', sqft: 'sq ft'};
 // Saved areas have no circle rate; live ones have an object, null (not found) or nothing (looked up before circle rates were added).
 function renderCircleRate(loc) {
+  infoTexts.circle = "The government's minimum value per gaj for stamp duty and registration, from an official list or a news report of it. Not a market price: deals usually close well above it.";
   if (!loc.live) { circleRateBox.classList.add('hidden'); return; }
   circleRateMeta.textContent = '';
   const c = loc.circle;
   if (c === undefined) {
-    circleRateText.textContent = 'Not looked up';
-    circleRateMeta.textContent = 'This area was looked up before circle rates were added. Refresh it to check.';
+    circleRateText.textContent = 'Not checked';
+    circleRateMeta.textContent = 'Refresh this area to check.';
   } else if (!c) {
     circleRateText.textContent = 'Not found';
-    circleRateMeta.textContent = loc.circleNote || 'No official figure turned up in this search.';
+    circleRateMeta.textContent = loc.circleNote || '';
   } else {
-    circleRateText.textContent = c.minPerGaj === c.maxPerGaj ? `${formatINR(c.minPerGaj)} / gaj` : `${formatINR(c.minPerGaj)} – ${formatINR(c.maxPerGaj)} / gaj`;
-    const parts = [];
-    if (c.effective) parts.push(`Effective ${c.effective}.`);
-    else parts.push('Year not stated on the page.');
+    const yr = (c.effective.match(/\b(20\d{2})\b/) || [])[1];
+    circleRateText.textContent = fmtRange(c.minPerGaj, c.maxPerGaj) + (yr ? ` (${yr})` : '');
+    const bits = [];
+    if (c.effective && !/^\d{4}$/.test(c.effective)) bits.push(`From ${c.effective}`);
     if (c.original && c.original.unit && c.original.unit !== 'sqyd') {
       const o = c.original, lbl = UNIT_LABELS[o.unit] || o.unit;
-      parts.push(`Published as ${o.min === o.max ? formatINR(o.min) : `${formatINR(o.min)} – ${formatINR(o.max)}`} per ${lbl}.`);
+      bits.push(`published as ${o.min === o.max ? formatINR(o.min) : `${formatINR(o.min)}–${formatINR(o.max)}`} per ${lbl}`);
     }
-    circleRateMeta.textContent = parts.join(' ') + (c.official ? ' Source: ' : ' Source (news report): ');
+    if (c.locality) bits.push(`for ${c.locality}`);
+    circleRateMeta.textContent = (bits.length ? bits.join(', ') + '. ' : '') + (c.official ? '' : 'News report: ');
     circleRateMeta.append(sourceLink(c.source));
   }
   circleRateBox.classList.remove('hidden');
@@ -433,7 +464,7 @@ function cleanCircle(c) {
   const minPerGaj = Number(c.minPerGaj), maxPerGaj = Number(c.maxPerGaj);
   if (![minPerGaj, maxPerGaj].every(Number.isFinite) || !/^https?:\/\//.test(String(c.source || ''))) return null;
   const o = c.original && typeof c.original === 'object' ? {min: Number(c.original.min), max: Number(c.original.max), unit: String(c.original.unit || '')} : null;
-  return {minPerGaj, maxPerGaj, effective: String(c.effective || '').slice(0, 40), source: String(c.source),
+  return {minPerGaj, maxPerGaj, effective: String(c.effective || '').slice(0, 40), source: String(c.source), locality: String(c.locality || '').slice(0, 60),
     official: !!c.official, original: o && Number.isFinite(o.min) && Number.isFinite(o.max) ? o : null};
 }
 function getDistanceKm(a1, o1, a2, o2) {
@@ -498,10 +529,11 @@ function lookupAction(cell) {
   if (st === 'done' && (cellVersions.get(cell) || 1) < DATA_VERSION) return 'upgrade';
   return null;
 }
+// Short labels; the model is shown in the picker, not on the buttons.
 function actionLabel(action, fallback) {
-  if (action === 'refresh') return `Refresh with ${MODEL_NAMES[selectedModel()]}`;
-  if (action === 'upgrade') return 'Refresh to add circle rates';
-  if (action === 'spot') return 'Get rates for this spot';
+  if (action === 'refresh') return 'Refresh';
+  if (action === 'upgrade') return 'Add circle rates';
+  if (action === 'spot') return 'Rates for this spot';
   return fallback;
 }
 let liveAvailable = true, liveEnabled = false, remainingToday = null, liveTimer = null;
@@ -523,11 +555,13 @@ function refreshRateButtons() {
   getRatesBtn.disabled = noneLeft;
   const left = remainingToday != null ? ` · ${remainingToday} left today` : '';
   getRatesText.textContent = noneLeft ? "Today's lookups are used up" :
-    actionLabel(action, 'Get rates for this area') + left;
+    actionLabel(action, 'Get rates here') + left;
   const f = currentFocusedCoords;
   const infoAction = cardAction();
   infoGetRatesBtn.classList.toggle('hidden', !(usable && f && !infoCard.classList.contains('hidden') && infoAction && !noneLeft));
-  infoGetRatesBtn.textContent = actionLabel(infoAction, 'Get rates here');
+  infoGetRatesBtn.textContent = actionLabel(infoAction, 'Get rates');
+  infoGetRatesBtn.title = `Look up with ${MODEL_NAMES[selectedModel()] || 'the picked model'}`;
+  getRatesBtn.title = infoGetRatesBtn.title;
 }
 modelSelect.addEventListener('change', () => {
   if (modelSelect.value === '__or_browse') { modelSelect.value = lastModel; openOrPicker(); return; }
@@ -780,7 +814,7 @@ function localLabel(loc) {
 function photonUrl(q) {
   const c = map.getCenter();
   return `https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=8&lang=en&lat=${c.lat.toFixed(4)}&lon=${c.lng.toFixed(4)}` +
-    `&zoom=${Math.round(map.getZoom())}&location_bias_scale=0.2&bbox=${INDIA_BBOX}`;
+    `&zoom=${Math.min(10, Math.round(map.getZoom()))}&location_bias_scale=0.5&bbox=${INDIA_BBOX}`;
 }
 function parsePhoton(data) {
   const seen = new Set(), out = [];
@@ -863,10 +897,13 @@ async function performSearch(query, {pickFirst = false} = {}) {
       searchResults.classList.remove('hidden'); lastResults = null;
       return;
     }
-    // Places near the map view first (Photon only nudges towards them), keeping the order within each group.
-    const mc = map.getCenter();
+    // Places whose name is what you typed come first (so "Rishikesh" finds the city, not a
+    // similar name nearby); then near places before far ones, keeping the order within each group.
+    const mc = map.getCenter(), nq = normName(q);
+    const exact = r => normName(r.name) === nq || normName(r.name).startsWith(nq + ' ');
     const near = r => getDistanceKm(mc.lat, mc.lng, r.lat, r.lng) <= 40;
-    remote = [...remote.filter(near), ...remote.filter(r => !near(r))];
+    const rank = r => (exact(r) ? 0 : 2) + (near(r) ? 0 : 1);
+    remote = remote.map((r, i) => [r, i]).sort((x, y) => rank(x[0]) - rank(y[0]) || x[1] - y[1]).map(x => x[0]);
     // Drop places that repeat a rate area shown above them.
     remote = remote.filter(r => !local.some(l => getDistanceKm(l.lat, l.lng, r.lat, r.lng) < 0.4 && nameMatches(l.name, r.name)));
     renderSearchResults(remote, local, q, false);
@@ -1006,7 +1043,48 @@ layerButtons.forEach(btn => btn.addEventListener('click', () => {
   }
   layerMenu.classList.add('hidden');
 }));
-$('close-info-btn').addEventListener('click', () => { infoCard.classList.add('hidden'); if (activeMarker) { map.removeLayer(activeMarker); activeMarker = null; } refreshRateButtons(); });
+$('close-info-btn').addEventListener('click', () => { infoCard.classList.add('hidden'); setSheetExpanded(false); hideInfoPop(); placeFab(); if (activeMarker) { map.removeLayer(activeMarker); activeMarker = null; } refreshRateButtons(); });
+// ---- Sheet: peek <-> details, by the handle (tap or drag) or the chevron ----
+const sheetBody=$('sheet-body'), sheetDetails=$('sheet-details'), sheetHandle=$('sheet-handle'), sheetToggle=$('sheet-toggle'), infoPop=$('info-pop'), mapFab=$('map-fab');
+let sheetExpanded = false;
+function setSheetExpanded(on) {
+  sheetExpanded = on;
+  sheetDetails.classList.toggle('hidden', !on);
+  sheetBody.style.maxHeight = on ? '62vh' : '';
+  $('sheet-chevron').style.transform = on ? 'rotate(180deg)' : '';
+  for (const b of [sheetHandle, sheetToggle]) { b.setAttribute('aria-expanded', String(on)); b.setAttribute('aria-label', on ? 'Hide details' : 'Show details'); }
+  if (!on) sheetBody.scrollTop = 0;
+  placeFab();
+}
+sheetToggle.addEventListener('click', () => setSheetExpanded(!sheetExpanded));
+let dragY = null, dragMoved = false;
+sheetHandle.addEventListener('pointerdown', e => { dragY = e.clientY; dragMoved = false; });
+window.addEventListener('pointerup', e => {
+  if (dragY === null) return;
+  const dy = e.clientY - dragY; dragY = null;
+  if (Math.abs(dy) > 24) { dragMoved = true; setSheetExpanded(dy < 0); }
+});
+sheetHandle.addEventListener('click', () => { if (dragMoved) { dragMoved = false; return; } setSheetExpanded(!sheetExpanded); });
+// (i) buttons show a short explanation above the sheet; a tap anywhere else hides it.
+function hideInfoPop() { infoPop.classList.add('hidden'); }
+infoCard.addEventListener('click', e => {
+  const b = e.target.closest('.info-i');
+  if (!b) { hideInfoPop(); return; }
+  e.stopPropagation();
+  const text = infoTexts[b.dataset.info] || '';
+  if (!infoPop.classList.contains('hidden') && infoPop.dataset.key === b.dataset.info) { hideInfoPop(); return; }
+  infoPop.textContent = text; infoPop.dataset.key = b.dataset.info;
+  infoPop.classList.toggle('hidden', !text);
+});
+document.addEventListener('click', e => { if (!e.target.closest('#info-card')) hideInfoPop(); });
+// Keep the map buttons above the sheet on phones.
+function placeFab() {
+  if (!mapFab) return;
+  const open = !infoCard.classList.contains('hidden') && window.innerWidth < 640;
+  mapFab.style.bottom = open ? `${Math.round(infoCard.getBoundingClientRect().height) + 12}px` : '';
+}
+if (typeof ResizeObserver === 'function') new ResizeObserver(placeFab).observe(infoCard);
+window.addEventListener('resize', placeFab);
 $('recenter-marker-btn').addEventListener('click', () => { if (currentFocusedCoords) map.flyTo(currentFocusedCoords, 16, {duration: .9}); });
 $('copy-coords-btn').addEventListener('click', async () => {
   if (!currentFocusedCoords) return;
