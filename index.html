@@ -26,6 +26,19 @@ body{font-family:'Inter',sans-serif;overflow:hidden}
 .leaflet-control-attribution{font-size:10px!important;background:rgba(255,255,255,.75)!important;backdrop-filter:blur(4px);border-top-left-radius:8px}
 .custom-scrollbar::-webkit-scrollbar{width:6px}
 .custom-scrollbar::-webkit-scrollbar-thumb{background-color:rgba(156,163,175,.5);border-radius:9999px}
+.deal-marker{display:inline-flex;align-items:center;gap:3px;padding:2px 6px;border-radius:5px;font-family:'Inter',sans-serif;font-size:10px;font-weight:700;color:#6d28d9;background:#fff;white-space:nowrap;border:2px solid #7c3aed;box-shadow:0 2px 8px rgba(76,29,149,.25);cursor:pointer;transform:translate(-50%,-50%)}
+.deal-marker::before{content:'';width:6px;height:6px;background:#7c3aed;transform:rotate(45deg)}
+.deal-marker.flagged{border-style:dashed;opacity:.7}
+#report-view a{color:#2563eb;text-decoration:underline}
+@media print{
+  body.printing-report{overflow:visible!important;background:#fff!important}
+  body.printing-report > *:not(#report-view){display:none!important}
+  body.printing-report #report-view{position:static!important;display:block!important;background:#fff!important;padding:0!important}
+  body.printing-report #report-view > div{max-height:none!important;height:auto!important;box-shadow:none!important}
+  body.printing-report #report-scroll{overflow:visible!important;max-height:none!important}
+  body.printing-report .no-print{display:none!important}
+  body.printing-report #report-print-title{display:block!important}
+}
 </style>
 </head>
 <body class="bg-slate-100 text-slate-900 antialiased select-none">
@@ -124,10 +137,16 @@ body{font-family:'Inter',sans-serif;overflow:hidden}
         <span id="plot-est-label" class="text-[11px] text-slate-400"></span>
       </div>
     </div>
+    <div id="deal-summary" class="hidden mt-1.5 flex items-center gap-1.5 text-[11px] text-violet-700">
+      <span class="shrink-0 w-1.5 h-1.5 bg-violet-600 rotate-45"></span>
+      <span id="deal-summary-text" class="truncate font-medium"></span>
+      <button type="button" class="info-i p-0.5 text-slate-400 hover:text-slate-600" data-info="deals" aria-label="About reported deals"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path stroke-linecap="round" d="M12 11v5m0-8h.01"/></svg></button>
+    </div>
     <div class="mt-2.5 flex items-center gap-1.5">
       <button id="info-get-rates-btn" type="button" class="hidden h-8 px-3 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold">Get rates</button>
+      <button id="open-report-btn" type="button" title="Should I buy here? A researched report for this spot" class="hidden h-8 px-3 rounded-full bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-semibold inline-flex items-center gap-1"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6M7 3h7l5 5v13H7a2 2 0 01-2-2V5a2 2 0 012-2z"/></svg>Report</button>
       <div class="flex-1"></div>
-      <button id="copy-coords-btn" type="button" title="Copy coordinates" aria-label="Copy coordinates" class="w-8 h-8 flex items-center justify-center rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path stroke-linecap="round" d="M5 15V6a2 2 0 012-2h9"/></svg></button>
+      <button id="add-deal-btn" type="button" title="Report a deal price" aria-label="Report a deal price" class="hidden w-8 h-8 flex items-center justify-center rounded-full bg-violet-50 hover:bg-violet-100 text-violet-700 text-[13px] font-bold">₹+</button>
       <button id="recenter-marker-btn" type="button" title="Center map here" aria-label="Center map here" class="w-8 h-8 flex items-center justify-center rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path stroke-linecap="round" d="M12 2v3m0 14v3M2 12h3m14 0h3"/></svg></button>
       <button id="sheet-toggle" type="button" title="Details" aria-label="Show details" class="w-8 h-8 flex items-center justify-center rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600"><svg id="sheet-chevron" class="w-4 h-4 transition-transform" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 15l6-6 6 6"/></svg></button>
     </div>
@@ -144,7 +163,7 @@ body{font-family:'Inter',sans-serif;overflow:hidden}
       <p id="rate-source-text"></p>
       <p id="rate-sqft-text"></p>
       <p id="rate-disclaimer" class="text-slate-400">Asking prices from listings, Dec 2026.</p>
-      <p class="flex items-center justify-between gap-2"><span id="info-coords" class="font-mono text-slate-400 select-all">0, 0</span><span id="sheet-model" class="text-slate-400 truncate"></span></p>
+      <p class="flex items-center justify-between gap-2"><span class="flex items-center gap-1 min-w-0"><span id="info-coords" class="font-mono text-slate-400 select-all">0, 0</span><button id="copy-coords-btn" type="button" title="Copy coordinates" aria-label="Copy coordinates" class="p-1 -my-1 rounded-full text-slate-400 hover:text-slate-600 hover:bg-slate-100"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path stroke-linecap="round" d="M5 15V6a2 2 0 012-2h9"/></svg></button></span><span id="sheet-model" class="text-slate-400 truncate"></span></p>
     </div>
   </div>
 </div>
@@ -173,7 +192,67 @@ body{font-family:'Inter',sans-serif;overflow:hidden}
   </div>
 </div>
 
-<div id="toast" class="fixed top-20 left-1/2 -translate-x-1/2 z-[1100] pointer-events-none opacity-0 transition-all duration-300">
+<!-- "Should I buy here?" report: full screen on phones, a wide panel on desktop. Printable. -->
+<div id="report-view" class="hidden fixed inset-0 z-[1300] bg-slate-900/40 sm:p-6 flex sm:items-center justify-center" role="dialog" aria-modal="true" aria-labelledby="report-place">
+  <div class="w-full sm:max-w-2xl h-full sm:h-auto sm:max-h-[92vh] bg-white sm:rounded-2xl shadow-2xl flex flex-col">
+    <div class="no-print flex items-center gap-2 px-3 pb-2 border-b border-slate-100" style="padding-top:max(0.75rem,env(safe-area-inset-top))">
+      <button id="report-close" type="button" aria-label="Close report" class="p-2 -ml-1 text-slate-500 hover:bg-slate-100 rounded-full"><svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7"/></svg></button>
+      <div class="min-w-0 flex-1">
+        <div class="text-[11px] font-semibold uppercase tracking-wider text-blue-600">Should I buy here?</div>
+        <div id="report-place" class="text-[13px] font-semibold text-slate-900 truncate"></div>
+      </div>
+      <button id="report-share" type="button" title="Share or copy" aria-label="Share or copy the report" class="hidden p-2 text-slate-600 hover:bg-slate-100 rounded-full"><svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 12v7a2 2 0 002 2h12a2 2 0 002-2v-7M16 6l-4-4-4 4M12 2v14"/></svg></button>
+      <button id="report-print" type="button" title="Print or save as PDF" aria-label="Print the report" class="hidden p-2 text-slate-600 hover:bg-slate-100 rounded-full"><svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 9V3h12v6M6 18H4a1 1 0 01-1-1v-6a2 2 0 012-2h14a2 2 0 012 2v6a1 1 0 01-1 1h-2M7 14h10v7H7z"/></svg></button>
+    </div>
+    <div id="report-scroll" class="flex-1 overflow-y-auto overscroll-contain px-4 sm:px-6 py-4 text-[13px] text-slate-700 select-text" style="padding-bottom:max(1rem,env(safe-area-inset-bottom))">
+      <h1 id="report-print-title" class="hidden text-lg font-bold text-slate-900 mb-2"></h1>
+      <div id="report-body"></div>
+    </div>
+  </div>
+</div>
+
+<!-- Report a deal price: what a buyer paid at registration. No names or contact details. -->
+<div id="deal-modal" class="hidden fixed inset-0 z-[1250] bg-slate-900/40 backdrop-blur-sm flex items-end sm:items-center justify-center" role="dialog" aria-modal="true" aria-labelledby="deal-title">
+  <form id="deal-form" novalidate class="w-full sm:max-w-sm bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl p-4 space-y-3" style="padding-bottom:max(1rem,env(safe-area-inset-bottom))">
+    <div class="flex items-center justify-between">
+      <h3 id="deal-title" class="text-sm font-semibold text-slate-900">Report a deal price</h3>
+      <button id="deal-cancel-x" type="button" aria-label="Close" class="p-1 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-lg"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" d="M6 18L18 6M6 6l12 12"/></svg></button>
+    </div>
+    <p id="deal-place" class="text-[11px] text-slate-500 truncate -mt-2"></p>
+    <div class="flex gap-1 p-1 bg-slate-100 rounded-xl text-xs font-semibold">
+      <label class="flex-1"><input type="radio" name="deal-kind" value="plot" checked class="peer sr-only"/><span class="block text-center py-1.5 rounded-lg text-slate-600 peer-checked:bg-white peer-checked:text-slate-900 peer-checked:shadow-sm cursor-pointer">Plot</span></label>
+      <label class="flex-1"><input type="radio" name="deal-kind" value="built" class="peer sr-only"/><span class="block text-center py-1.5 rounded-lg text-slate-600 peer-checked:bg-white peer-checked:text-slate-900 peer-checked:shadow-sm cursor-pointer">Built-up</span></label>
+    </div>
+    <div class="grid grid-cols-2 gap-2">
+      <label class="block text-[11px] font-medium text-slate-600">Total price (₹)
+        <input id="deal-price" type="number" inputmode="numeric" min="50000" step="1" placeholder="2500000" required class="mt-1 w-full px-2.5 py-2 text-base sm:text-sm bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-violet-500/40"/>
+      </label>
+      <label class="block text-[11px] font-medium text-slate-600">Plot size (gaj)
+        <input id="deal-gaj" type="number" inputmode="decimal" min="10" step="any" required class="mt-1 w-full px-2.5 py-2 text-base sm:text-sm bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-violet-500/40"/>
+      </label>
+    </div>
+    <p id="deal-calc" class="text-[11px] text-violet-700 font-medium min-h-[1em]"></p>
+    <div class="grid grid-cols-2 gap-2">
+      <label class="block text-[11px] font-medium text-slate-600">Registered in
+        <select id="deal-month" class="mt-1 w-full px-2 py-2 text-base sm:text-sm bg-slate-50 border border-slate-200 rounded-lg"></select>
+      </label>
+      <label class="block text-[11px] font-medium text-slate-600"><span class="invisible">Year</span>
+        <select id="deal-year" aria-label="Year" class="mt-1 w-full px-2 py-2 text-base sm:text-sm bg-slate-50 border border-slate-200 rounded-lg"></select>
+      </label>
+    </div>
+    <label class="block text-[11px] font-medium text-slate-600">Note (optional)
+      <input id="deal-note" type="text" maxlength="120" placeholder="e.g. corner plot, 30 ft road" class="mt-1 w-full px-2.5 py-2 text-base sm:text-sm bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-violet-500/40"/>
+    </label>
+    <p class="text-[10px] leading-snug text-slate-400">Everyone using this map sees it, without your name. Don't add names or phone numbers. It's shown as reported, not verified.</p>
+    <p id="deal-error" class="hidden text-[11px] text-rose-600"></p>
+    <div class="flex gap-2 pt-1">
+      <button id="deal-cancel" type="button" class="flex-1 h-9 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold">Cancel</button>
+      <button id="deal-submit" type="submit" class="flex-1 h-9 rounded-xl bg-violet-600 hover:bg-violet-700 disabled:bg-slate-400 text-white text-xs font-semibold">Add deal</button>
+    </div>
+  </form>
+</div>
+
+<div id="toast" class="fixed top-20 left-1/2 -translate-x-1/2 z-[1400] pointer-events-none opacity-0 transition-all duration-300">
   <div id="toast-inner" class="px-4 py-2.5 rounded-xl shadow-lg text-xs font-medium text-white bg-slate-900/90 backdrop-blur-md"><span id="toast-message"></span></div>
 </div>
 
@@ -562,6 +641,7 @@ function refreshRateButtons() {
   infoGetRatesBtn.textContent = actionLabel(infoAction, 'Get rates');
   infoGetRatesBtn.title = `Look up with ${MODEL_NAMES[selectedModel()] || 'the picked model'}`;
   getRatesBtn.title = infoGetRatesBtn.title;
+  if (extrasReady) refreshExtraButtons();
 }
 modelSelect.addEventListener('change', () => {
   if (modelSelect.value === '__or_browse') { modelSelect.value = lastModel; openOrPicker(); return; }
@@ -735,6 +815,7 @@ function handleCellData(cell, lat, lng, data, polls, announce) {
 // Free: read whatever is saved for this cell.
 async function checkCell(lat, lng) {
   if (!liveAvailable) return;
+  if (extrasReady) loadDeals(lat, lng);
   const cell = cellFor(lat, lng);
   if (cellStates.has(cell)) { refreshRateButtons(); return; }
   cellStates.set(cell, 'checking');
@@ -1021,10 +1102,10 @@ ratesToggleBtn.addEventListener('click', () => {
   const on = ['bg-emerald-600', 'hover:bg-emerald-700', 'text-white', 'border-emerald-500/40'];
   const off = ['bg-white/95', 'text-slate-700', 'border-slate-200/80', 'hover:bg-slate-50'];
   if (showPropertyRates) {
-    propertyRateLayer.addTo(map); ratesToggleBtn.classList.remove(...off); ratesToggleBtn.classList.add(...on);
+    propertyRateLayer.addTo(map); dealLayer.addTo(map); ratesToggleBtn.classList.remove(...off); ratesToggleBtn.classList.add(...on);
     rateLegend.classList.add('sm:flex'); showToast('Rates shown', 'success');
   } else {
-    map.removeLayer(propertyRateLayer); ratesToggleBtn.classList.add(...off); ratesToggleBtn.classList.remove(...on);
+    map.removeLayer(propertyRateLayer); map.removeLayer(dealLayer); ratesToggleBtn.classList.add(...off); ratesToggleBtn.classList.remove(...on);
     rateLegend.classList.remove('sm:flex'); showToast('Rates hidden');
   }
   refreshRateButtons();
@@ -1097,6 +1178,368 @@ $('copy-coords-btn').addEventListener('click', async () => {
     showToast(ok ? 'Coordinates copied' : 'Could not copy', ok ? 'success' : 'error');
   }
 });
+// ---- Reported deal prices (user-reported, unverified) ----
+// Read with the rates for the cell around the map centre or a pinned spot (free). Shown as
+// purple outlined markers, and as a median line on the sheet and in the report.
+const DEAL_SUMMARY_KM = 1;
+const dealLayer = L.layerGroup().addTo(map);
+const dealsById = new Map();
+const dealCellsLoaded = new Set();
+const dealSummaryBox=$('deal-summary'), dealSummaryText=$('deal-summary-text'), addDealBtn=$('add-deal-btn'), openReportBtn=$('open-report-btn');
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const FLAG_TEXT = {far_from_asking: 'Far from asking prices nearby', below_circle: 'Below the circle rate'};
+infoTexts.deals = 'What buyers say they paid at registration, added by people using this map. Not checked against registry records. Plot deals that look unusual are left out of the median.';
+function cleanDeal(d) {
+  if (!d || typeof d !== 'object') return null;
+  const n = k => Number(d[k]);
+  if (![n('lat'), n('lng'), n('perGaj'), n('price'), n('gaj')].every(Number.isFinite)) return null;
+  return {id: String(d.id || '').slice(0, 20), lat: n('lat'), lng: n('lng'), perGaj: n('perGaj'), price: n('price'), gaj: n('gaj'),
+    kind: d.kind === 'built' ? 'built' : 'plot', month: n('month'), year: n('year'), note: String(d.note || '').slice(0, 120),
+    locality: String(d.locality || '').slice(0, 80), flags: Array.isArray(d.flags) ? d.flags.filter(f => FLAG_TEXT[f]) : []};
+}
+function dealPopupHtml(d) {
+  const when = d.month >= 1 && d.month <= 12 ? `${MONTHS[d.month - 1]} ${d.year}` : String(d.year || '');
+  return `<div style="font-family:Inter,sans-serif;font-size:12px;line-height:1.45;min-width:180px">` +
+    `<div style="font-weight:700;color:#6d28d9">Reported deal · ${d.kind === 'built' ? 'built-up' : 'plot'}</div>` +
+    `<div style="font-weight:600;color:#0f172a">${escapeHtml(formatINR(d.perGaj))} / gaj</div>` +
+    `<div style="color:#475569">${escapeHtml(String(d.gaj))} gaj for ${escapeHtml(formatCompactINR(d.price))}, registered ${escapeHtml(when)}</div>` +
+    (d.note ? `<div style="color:#475569">${escapeHtml(d.note)}</div>` : '') +
+    (d.flags.length ? `<div style="color:#b45309;margin-top:2px">${escapeHtml(d.flags.map(f => FLAG_TEXT[f]).join('. '))}.</div>` : '') +
+    `<div style="color:#94a3b8;font-size:10px;margin-top:3px">User-reported, not verified.</div></div>`;
+}
+function addDeal(raw) {
+  const d = cleanDeal(raw);
+  if (!d || (d.id && dealsById.has(d.id))) return null;
+  dealsById.set(d.id || `local-${dealsById.size}`, d);
+  const icon = L.divIcon({html: `<div class="deal-marker${d.flags.length ? ' flagged' : ''}">${fmtShort(d.perGaj)}</div>`, className: '', iconSize: [0, 0], iconAnchor: [0, 0]});
+  const m = L.marker([d.lat, d.lng], {icon, zIndexOffset: 500}).addTo(dealLayer);
+  m.bindPopup(dealPopupHtml(d), {closeButton: false, offset: [0, -6]});
+  m.on('click', e => L.DomEvent.stopPropagation(e));
+  return d;
+}
+function summariseDealsNear(lat, lng) {
+  const near = [...dealsById.values()].filter(d => getDistanceKm(lat, lng, d.lat, d.lng) <= DEAL_SUMMARY_KM);
+  const clean = near.filter(d => d.kind === 'plot' && !d.flags.length).map(d => d.perGaj).sort((a, b) => a - b);
+  const m = Math.floor(clean.length / 2);
+  const median = clean.length ? Math.round(clean.length % 2 ? clean[m] : (clean[m - 1] + clean[m]) / 2) : null;
+  return {count: near.length, medianPerGaj: median, medianCount: clean.length, flagged: near.filter(d => d.flags.length).length};
+}
+function dealSummaryLine(s) {
+  if (!s || !s.count) return '';
+  const n = `${s.count} reported deal${s.count > 1 ? 's' : ''}`;
+  return s.medianPerGaj ? `${n} · median ${fmtShort(s.medianPerGaj)}/gaj${s.medianCount < s.count ? ` (${s.medianCount} plot${s.medianCount > 1 ? 's' : ''})` : ''}` : `${n} · none used for a median`;
+}
+function refreshDealSummary() {
+  const f = currentFocusedCoords;
+  const s = f && !infoCard.classList.contains('hidden') ? summariseDealsNear(f[0], f[1]) : null;
+  const line = dealSummaryLine(s);
+  dealSummaryText.textContent = line;
+  dealSummaryBox.classList.toggle('hidden', !line);
+}
+async function loadDeals(lat, lng) {
+  if (!liveAvailable) return;
+  const cell = cellFor(lat, lng);
+  if (dealCellsLoaded.has(cell)) { refreshDealSummary(); return; }
+  dealCellsLoaded.add(cell);
+  try {
+    const res = await fetch(`/api/deals?lat=${lat.toFixed(5)}&lng=${lng.toFixed(5)}`, {credentials: 'same-origin', headers: {'Accept': 'application/json'}});
+    if (!res.ok) { if (res.status !== 401) dealCellsLoaded.delete(cell); return; }
+    const d = await res.json();
+    (d.deals || []).forEach(addDeal);
+  } catch { dealCellsLoaded.delete(cell); }
+  refreshDealSummary();
+}
+// The sheet's Report and ₹+ buttons: only where the server is there (Netlify, not github.io).
+function refreshExtraButtons() {
+  const open = currentFocusedCoords && !infoCard.classList.contains('hidden');
+  openReportBtn.classList.toggle('hidden', !(liveAvailable && open));
+  addDealBtn.classList.toggle('hidden', !(liveAvailable && open));
+  refreshDealSummary();
+}
+
+// ---- Deal form ----
+const dealModal=$('deal-modal'), dealForm=$('deal-form'), dealPrice=$('deal-price'), dealGaj=$('deal-gaj'), dealMonth=$('deal-month'), dealYear=$('deal-year');
+const dealNote=$('deal-note'), dealCalc=$('deal-calc'), dealError=$('deal-error'), dealSubmit=$('deal-submit');
+const istNow = () => new Date(Date.now() + 5.5 * 3600e3);
+function fillDealDates() {
+  const t = istNow(), y = t.getUTCFullYear();
+  dealYear.innerHTML = '';
+  for (let yr = y; yr >= 2015; yr--) { const o = document.createElement('option'); o.value = o.textContent = String(yr); dealYear.appendChild(o); }
+  dealMonth.innerHTML = '';
+  MONTHS.forEach((m, i) => { const o = document.createElement('option'); o.value = String(i + 1); o.textContent = m; dealMonth.appendChild(o); });
+  dealMonth.value = String(t.getUTCMonth() + 1);
+}
+function dealKind() { const r = dealForm.querySelector('input[name="deal-kind"]:checked'); return r ? r.value : 'plot'; }
+function updateDealCalc() {
+  const price = parseFloat(dealPrice.value), gaj = parseFloat(dealGaj.value);
+  dealCalc.textContent = price > 0 && gaj > 0 ? `${formatCompactINR(price)} · ${formatINR(price / gaj)} / gaj` : '';
+}
+function openDealForm() {
+  if (!currentFocusedCoords) return;
+  fillDealDates();
+  dealPrice.value = ''; dealNote.value = '';
+  dealGaj.value = plotGajInput.value || '100';
+  dealError.classList.add('hidden');
+  $('deal-place').textContent = `${infoTitle.textContent} · ${currentFocusedCoords[0].toFixed(4)}, ${currentFocusedCoords[1].toFixed(4)}`;
+  updateDealCalc();
+  dealModal.classList.remove('hidden');
+  setTimeout(() => dealPrice.focus(), 50);
+}
+function closeDealForm() { dealModal.classList.add('hidden'); }
+dealPrice.addEventListener('input', updateDealCalc);
+dealGaj.addEventListener('input', updateDealCalc);
+$('deal-cancel').addEventListener('click', closeDealForm);
+$('deal-cancel-x').addEventListener('click', closeDealForm);
+dealModal.addEventListener('click', e => { if (e.target === dealModal) closeDealForm(); });
+addDealBtn.addEventListener('click', openDealForm);
+dealForm.addEventListener('submit', async e => {
+  e.preventDefault();
+  const f = currentFocusedCoords;
+  if (!f) return;
+  const showErr = m => { dealError.textContent = m; dealError.classList.remove('hidden'); };
+  const price = parseFloat(dealPrice.value), gaj = parseFloat(dealGaj.value);
+  if (!(price > 0)) return showErr('Enter the total price in rupees.');
+  if (!(gaj > 0)) return showErr('Enter the plot size in gaj.');
+  dealSubmit.disabled = true;
+  try {
+    const res = await fetch('/api/deals', {method: 'POST', credentials: 'same-origin', headers: {'Content-Type': 'application/json', 'Accept': 'application/json'},
+      body: JSON.stringify({lat: +f[0].toFixed(5), lng: +f[1].toFixed(5), price, gaj, month: +dealMonth.value, year: +dealYear.value, kind: dealKind(), note: dealNote.value.trim(), locality: String(infoTitle.textContent || '').slice(0, 80)})});
+    const d = await res.json().catch(() => ({}));
+    if (res.status === 401) { location.href = '/login'; return; }
+    if (!res.ok) return showErr(d.message || "Couldn't save the deal. Try again.");
+    const added = addDeal(d.deal);
+    closeDealForm();
+    refreshDealSummary();
+    showToast(added && added.flags.length ? 'Deal added. It looks unusual next to nearby rates, so it is marked.' : 'Deal added to the map', 'success');
+  } catch { showErr("Couldn't save the deal. Check your connection."); }
+  finally { dealSubmit.disabled = false; }
+});
+
+// ---- "Should I buy here?" report ----
+// Reading a saved report is free. Making one (one web-search lookup with the picked model)
+// happens only from the button inside the report view. Saved per ~550 m for 14 days.
+const REPORT_POLL_MS = 8000, REPORT_MAX_POLLS = 130;
+const reportView=$('report-view'), reportBody=$('report-body'), reportPlace=$('report-place'), reportShare=$('report-share'), reportPrint=$('report-print');
+let reportSpot = null, reportData = null, reportPollTimer = null, reportSeq = 0;
+const GENERAL_CHECKS = [
+  'Check the khasra or khatauni on the state land records (bhulekh) site, and that the owner named there is the seller.',
+  "Ask for the mutation (dakhil kharij) and the seller's chain of sale deeds.",
+  'Ask the sub-registrar office about loans, liens or other registered deals on the plot.',
+  "Check that the colony's layout is approved by the development authority and the land use isn't agricultural or green belt.",
+  'For a project or builder plot, check its RERA registration on the state RERA site.',
+  'Visit in the rain if you can, and ask neighbours about waterlogging and disputes.',
+];
+function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+function srcLink(u) { const a = sourceLink(u); a.className = 'text-[11px]'; return a; }
+function reportSection(title, items) {
+  const box = el('section', 'mt-5');
+  box.appendChild(el('h2', 'text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1.5', title));
+  items.forEach(i => box.appendChild(i));
+  return box;
+}
+function lineItem(text, source, extra) {
+  const li = el('p', 'py-1.5 border-b border-slate-100 last:border-0 leading-snug');
+  if (extra) { li.appendChild(el('span', 'font-semibold text-slate-900', extra)); li.append(' '); }
+  li.append(text + ' ');
+  if (source) li.appendChild(srcLink(source));
+  return li;
+}
+function reportNotice(text, tone = 'slate') {
+  return el('div', `rounded-xl px-3 py-2.5 text-[12px] leading-snug ${tone === 'amber' ? 'bg-amber-50 text-amber-800' : tone === 'rose' ? 'bg-rose-50 text-rose-700' : 'bg-slate-50 text-slate-600'}`, text);
+}
+function reportButton(label, onClick, primary = true) {
+  const b = el('button', `mt-3 h-10 px-4 rounded-xl text-xs font-semibold ${primary ? 'bg-blue-600 hover:bg-blue-700 text-white' : 'bg-slate-100 hover:bg-slate-200 text-slate-700'}`, label);
+  b.type = 'button'; b.addEventListener('click', onClick);
+  return b;
+}
+function dealsBlock(s) {
+  if (!s || !s.count) return null;
+  const p = el('p', 'py-1.5 leading-snug');
+  p.appendChild(el('span', 'font-semibold text-violet-700', dealSummaryLine(s) + '. '));
+  p.append('Added by people using this map, not verified against registry records.');
+  return p;
+}
+function renderReportState(state, data = {}) {
+  reportBody.innerHTML = '';
+  reportShare.classList.toggle('hidden', state !== 'ready');
+  reportPrint.classList.toggle('hidden', state !== 'ready');
+  const modelName = MODEL_NAMES[selectedModel()] || 'the picked model';
+  const deals = dealsBlock(data.deals);
+  if (state === 'loading') { reportBody.appendChild(el('p', 'text-slate-500', 'Loading…')); return; }
+  if (state === 'none' || state === 'error' || state === 'disabled' || state === 'limit') {
+    const wrap = el('div', 'py-2');
+    wrap.appendChild(el('h2', 'text-base font-semibold text-slate-900', state === 'none' ? 'No report for this spot yet' : "The report couldn't be made"));
+    if (state !== 'none') wrap.appendChild(el('p', 'mt-1 text-rose-600', data.message || 'Something went wrong.'));
+    wrap.appendChild(el('p', 'mt-2 text-slate-600', `${modelName} will search the web for this locality's asking and circle rates, price trend, upcoming metro and highway projects, waterlogging, nearby schools and hospitals, land-record cautions and recent news. Each line keeps the page it came from. It takes a few minutes and uses one lookup.`));
+    if (state !== 'disabled') wrap.appendChild(reportButton(state === 'none' ? `Make report with ${modelName}` : 'Try again', () => startReport()));
+    if (deals) wrap.appendChild(reportSection('Reported deals', [deals]));
+    reportBody.appendChild(wrap);
+    return;
+  }
+  if (state === 'pending') {
+    const wrap = el('div', 'py-6 flex flex-col items-center text-center');
+    wrap.innerHTML = '<svg class="animate-spin h-6 w-6 text-blue-600" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path></svg>';
+    wrap.appendChild(el('p', 'mt-3 font-semibold text-slate-900', 'Researching this spot…'));
+    wrap.appendChild(el('p', 'mt-1 text-slate-500 max-w-xs', 'This can take a few minutes. You can close this; the report keeps going and is saved for this spot.'));
+    reportBody.appendChild(wrap);
+    return;
+  }
+  renderReport(data);
+}
+function renderReport(data) {
+  const r = data.report || {}, osm = data.osm;
+  const when = data.fetchedAt ? new Date(data.fetchedAt).toLocaleDateString('en-IN', {day: 'numeric', month: 'short', year: 'numeric'}) : '';
+  const place = r.locality || data.place || reportPlace.textContent;
+  reportPlace.textContent = place;
+  $('report-print-title').textContent = `Should I buy here? ${place}`;
+  reportBody.appendChild(reportNotice(`Research, not advice. Found on the web by ${data.modelName || 'the model'} on ${when}. Lines without a source page were left out. Check everything yourself before you pay anything.`, 'amber'));
+  if (r.summary) reportBody.appendChild(el('p', 'mt-3 text-[14px] leading-snug text-slate-800', r.summary));
+
+  // Prices
+  const prices = [];
+  if (r.landRate) {
+    const lr = r.landRate, bits = [];
+    if (lr.listings) bits.push(`${lr.listings} listing${lr.listings > 1 ? 's' : ''}`);
+    if (lr.listedAt) bits.push(`newest ${formatListedAt(lr.listedAt)}`);
+    const p = lineItem(`${lr.note ? lr.note + '. ' : ''}${bits.length ? bits.join(', ') + '. ' : ''}`, null, `Asking ${fmtRange(lr.minRate, lr.maxRate)} / gaj.`);
+    lr.sources.forEach((u, i) => { if (i) p.append(', '); p.appendChild(srcLink(u)); });
+    prices.push(p);
+  } else prices.push(lineItem('No recent plot listings with a source were found for this spot.', null, 'Asking rate.'));
+  if (r.circleRate) {
+    const c = r.circleRate, yr = (String(c.effective || '').match(/\b(20\d{2})\b/) || [])[1];
+    const orig = c.original && c.original.unit !== 'sqyd' ? ` Published as ${formatINR(c.original.min)}${c.original.max !== c.original.min ? '–' + formatINR(c.original.max) : ''} per ${UNIT_LABELS[c.original.unit] || c.original.unit}.` : '';
+    prices.push(lineItem(`${c.locality ? 'For ' + c.locality + '. ' : ''}${orig} ${c.official ? '' : 'News report: '}`, c.source, `Circle rate ${fmtRange(c.minPerGaj, c.maxPerGaj)} / gaj${yr ? ` (${yr})` : ''}.`));
+  } else prices.push(lineItem(r.circleNote || 'Not found.', null, 'Circle rate.'));
+  const deals = dealsBlock(data.deals);
+  if (deals) prices.push(deals);
+  (r.trend || []).forEach(t => prices.push(lineItem(t.text, t.source)));
+  reportBody.appendChild(reportSection('Prices', prices));
+
+  const empty = [];
+  const section = (title, list, map) => { if (list && list.length) reportBody.appendChild(reportSection(title, list.map(map))); else empty.push(title.toLowerCase()); };
+  section('Upcoming infrastructure', r.infrastructure, i => lineItem(i.text, i.source, [i.name, i.status, i.expected].filter(Boolean).join(' · ') + '.'));
+  section('Flooding and waterlogging', r.flood, i => lineItem(i.text, i.source));
+
+  // Nearby: counts from OpenStreetMap, plus any notable places the search found.
+  const near = [];
+  if (osm && osm.groups) {
+    const names = {schools: 'Schools and colleges', hospitals: 'Hospitals and clinics', markets: 'Markets and supermarkets', transit: 'Stations'};
+    for (const [k, label] of Object.entries(names)) {
+      const g = osm.groups[k];
+      if (!g) continue;
+      const list = (g.nearest || []).map(p => `${p.name} (${fmtKm(p.km)})`).join(', ');
+      near.push(lineItem(g.count ? (list ? `Nearest: ${list}.` : '') : 'None mapped.', null, `${label}: ${g.count}.`));
+    }
+    const src = el('p', 'pt-1 text-[11px] text-slate-400', `Within ${osm.radiusKm} km, from OpenStreetMap, which can miss places. `);
+    src.appendChild(srcLink(osm.source));
+    near.push(src);
+  }
+  (r.essentials || []).forEach(i => near.push(lineItem(i.text, i.source)));
+  if (near.length) reportBody.appendChild(reportSection('Nearby', near)); else empty.push('nearby places');
+  section('Land records and legal', r.legal, i => lineItem(i.text, i.source));
+  section('Recent news', r.news, i => lineItem(i.text, i.source, i.date ? formatListedAt(i.date) + '.' : ''));
+
+  // Verdict
+  if ((r.pros && r.pros.length) || (r.cons && r.cons.length)) {
+    const v = [];
+    (r.pros || []).forEach(i => v.push(lineItem(i.text, i.source, '+')));
+    (r.cons || []).forEach(i => v.push(lineItem(i.text, i.source, '−')));
+    reportBody.appendChild(reportSection('For and against', v));
+  }
+  const checks = [...(r.verify || []).map(i => lineItem(i.text, i.source, '•')), ...GENERAL_CHECKS.map(t => lineItem(t, null, '•'))];
+  reportBody.appendChild(reportSection('Before you pay a token', checks));
+
+  const foot = el('div', 'mt-6 pt-3 border-t border-slate-100 text-[11px] text-slate-400 space-y-1');
+  if (empty.length) foot.appendChild(el('p', '', `Nothing with a source was found for: ${empty.join(', ')}.`));
+  if (r.dropped) foot.appendChild(el('p', '', `${r.dropped} line${r.dropped > 1 ? 's were' : ' was'} left out because no source page backed ${r.dropped > 1 ? 'them' : 'it'}.`));
+  foot.appendChild(el('p', 'font-mono', `${reportSpot[0].toFixed(5)}, ${reportSpot[1].toFixed(5)}`));
+  reportBody.appendChild(foot);
+  if (data.model && data.model !== selectedModel()) {
+    const redo = reportButton(`Redo with ${MODEL_NAMES[selectedModel()] || 'the picked model'}`, () => startReport(), false);
+    redo.classList.add('no-print');
+    reportBody.appendChild(redo);
+  }
+}
+async function reportCall(method) {
+  const [lat, lng] = reportSpot;
+  const opts = {credentials: 'same-origin', headers: {'Accept': 'application/json'}};
+  let url = '/api/report';
+  if (method === 'POST') { opts.method = 'POST'; opts.headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify({lat: +lat.toFixed(5), lng: +lng.toFixed(5), model: selectedModel()}); }
+  else url += `?lat=${lat.toFixed(5)}&lng=${lng.toFixed(5)}`;
+  const res = await fetch(url, opts);
+  if (res.status === 401) { location.href = '/login'; return null; }
+  return res.json().catch(() => ({status: 'error', message: 'The server sent an unreadable answer.'}));
+}
+function handleReportData(data, seq, polls) {
+  if (seq !== reportSeq || reportView.classList.contains('hidden')) return;
+  if (!data) return;
+  reportData = data;
+  if (data.status === 'pending') {
+    renderReportState('pending', data);
+    if (polls >= REPORT_MAX_POLLS) { renderReportState('error', {...data, message: 'The report is taking too long. Try again later.'}); return; }
+    clearTimeout(reportPollTimer);
+    reportPollTimer = setTimeout(async () => { let d = null; try { d = await reportCall('GET'); } catch {} handleReportData(d, seq, polls + 1); }, REPORT_POLL_MS);
+    return;
+  }
+  renderReportState(data.status === 'ready' ? 'ready' : ['none', 'disabled', 'limit'].includes(data.status) ? data.status : 'error', data);
+}
+async function openReport() {
+  const f = currentFocusedCoords;
+  if (!f) return;
+  reportSpot = [f[0], f[1]];
+  reportData = null;
+  const seq = ++reportSeq;
+  reportPlace.textContent = infoTitle.textContent || 'Pinned location';
+  reportView.classList.remove('hidden');
+  renderReportState('loading');
+  let d = null;
+  try { d = await reportCall('GET'); } catch { d = {status: 'error', message: "Couldn't reach the server."}; }
+  handleReportData(d, seq, 0);
+}
+async function startReport() {
+  const seq = ++reportSeq;
+  renderReportState('pending', reportData || {});
+  let d = null;
+  try { d = await reportCall('POST'); } catch { d = {status: 'error', message: "Couldn't reach the server."}; }
+  handleReportData(d, seq, 0);
+}
+function closeReport() { reportView.classList.add('hidden'); document.body.classList.remove('printing-report'); clearTimeout(reportPollTimer); reportSeq++; }
+openReportBtn.addEventListener('click', openReport);
+$('report-close').addEventListener('click', closeReport);
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape') return;
+  if (!dealModal.classList.contains('hidden')) closeDealForm();
+  else if (!reportView.classList.contains('hidden')) closeReport();
+});
+function reportText() {
+  const d = reportData || {}, r = d.report || {}, lines = [];
+  lines.push(`Should I buy here? ${reportPlace.textContent}`);
+  lines.push(`Research, not advice. Found on the web by ${d.modelName || 'the model'}${d.fetchedAt ? ' on ' + new Date(d.fetchedAt).toLocaleDateString('en-IN') : ''}.`);
+  if (r.summary) lines.push('', r.summary);
+  lines.push('');
+  if (r.landRate) lines.push(`Asking: ${fmtRange(r.landRate.minRate, r.landRate.maxRate)} per gaj (${r.landRate.sources.join(' ')})`);
+  if (r.circleRate) lines.push(`Circle rate: ${fmtRange(r.circleRate.minPerGaj, r.circleRate.maxPerGaj)} per gaj (${r.circleRate.source})`);
+  const ds = dealSummaryLine(d.deals);
+  if (ds) lines.push(`${ds}, user-reported, not verified`);
+  const add = (title, list) => { if (list && list.length) { lines.push('', title + ':'); list.forEach(i => lines.push(`- ${i.name ? i.name + ': ' : ''}${i.text} (${i.source})`)); } };
+  add('Price trend', r.trend); add('Infrastructure', r.infrastructure); add('Flooding', r.flood); add('Legal', r.legal);
+  add('For', r.pros); add('Against', r.cons);
+  if (reportSpot) lines.push('', `Spot: ${reportSpot[0].toFixed(5)}, ${reportSpot[1].toFixed(5)}`);
+  return lines.join('\n');
+}
+reportShare.addEventListener('click', async () => {
+  const text = reportText();
+  if (navigator.share) { try { await navigator.share({title: `Should I buy here? ${reportPlace.textContent}`, text}); return; } catch (e) { if (e && e.name === 'AbortError') return; } }
+  try { await navigator.clipboard.writeText(text); showToast('Report copied', 'success'); }
+  catch { showToast('Could not copy the report', 'error'); }
+});
+reportPrint.addEventListener('click', () => {
+  document.body.classList.add('printing-report');
+  const done = () => { document.body.classList.remove('printing-report'); window.removeEventListener('afterprint', done); };
+  window.addEventListener('afterprint', done);
+  window.print();
+});
+var extrasReady = true; // set last, so code above runs only once these parts exist
 initPropertyRateLayer();
 if (location.protocol === 'https:' || location.hostname === 'localhost') setTimeout(() => { const c = map.getCenter(); checkCell(c.lat, c.lng); }, 500);
 })();

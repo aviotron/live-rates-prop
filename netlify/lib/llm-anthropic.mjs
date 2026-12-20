@@ -10,7 +10,7 @@ const MAX_RESUMES = 5;
 /**
  * @returns {Promise<{text: string, seenUrls: Set<string>, model: string, stopReason: string}>}
  */
-export async function research({ lat, lng, place, model: requestedModel, today, focus }, env, client = null) {
+export async function research({ lat, lng, place, model: requestedModel, today, focus, system, prompt }, env, client = null) {
   if (!env.ANTHROPIC_API_KEY) throw new Error("ANTHROPIC_API_KEY is not set");
   const anthropic = client ?? new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, timeout: 8 * 60 * 1000 });
   const model = requestedModel || env.RATES_MODEL || DEFAULT_MODEL;
@@ -19,7 +19,7 @@ export async function research({ lat, lng, place, model: requestedModel, today, 
   const params = {
     model,
     max_tokens: 16000,
-    system: SYSTEM_PROMPT,
+    system: system || SYSTEM_PROMPT,
     output_config: { effort },
     tools: [{
       type: "web_search_20260318",
@@ -42,7 +42,7 @@ export async function research({ lat, lng, place, model: requestedModel, today, 
     params.fallbacks = "default";
   }
 
-  const messages = [{ role: "user", content: userPrompt({ lat, lng, place, today, focus }) }];
+  const messages = [{ role: "user", content: prompt || userPrompt({ lat, lng, place, today, focus }) }];
   const seenUrls = new Set();
   let containerId = null;
   let response;

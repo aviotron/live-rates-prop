@@ -125,12 +125,12 @@ export function extractJson(text) {
   return null;
 }
 
-function cleanText(v, max) {
+export function cleanText(v, max) {
   if (typeof v !== "string") return "";
   return v.replace(/[\u0000-\u001f\u007f<>]/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
 }
 
-function normaliseUrl(u) {
+export function normaliseUrl(u) {
   if (typeof u !== "string" || u.length > 500) return null;
   try {
     const url = new URL(u.trim());
@@ -140,7 +140,7 @@ function normaliseUrl(u) {
   } catch { return null; }
 }
 
-function hostOf(u) {
+export function hostOf(u) {
   try { return new URL(u).hostname.toLowerCase().replace(/\.$/, ""); } catch { return ""; }
 }
 

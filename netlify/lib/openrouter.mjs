@@ -72,15 +72,15 @@ export function collectCitations(message, acc = new Set()) {
 /**
  * @returns {Promise<{text: string, seenUrls: Set<string>, model: string, stopReason: string}>}
  */
-export async function research({ lat, lng, place, model, today, focus, maxOut }, env, fetchImpl = fetch) {
+export async function research({ lat, lng, place, model, today, focus, maxOut, system, prompt }, env, fetchImpl = fetch) {
   if (!env.OPENROUTER_API_KEY) throw new Error("OPENROUTER_API_KEY is not set");
   if (!isOpenRouterModel(model)) throw new Error("not an OpenRouter model");
   const id = orId(model);
   const body = {
     model: id,
     messages: [
-      { role: "system", content: SYSTEM_PROMPT },
-      { role: "user", content: userPrompt({ lat, lng, place, today, focus }) },
+      { role: "system", content: system || SYSTEM_PROMPT },
+      { role: "user", content: prompt || userPrompt({ lat, lng, place, today, focus }) },
     ],
     // Web search for any model: native search where the provider has it, otherwise Exa.
     plugins: [{ id: "web", max_results: WEB_RESULTS }],

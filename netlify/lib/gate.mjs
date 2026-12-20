@@ -1,6 +1,6 @@
 // The password gate used by the edge function. Kept here so it can be tested in Node.
 import {
-  SESSION_COOKIE, SESSION_DAYS, WORKER_PATH, getSigningKey, passwordMatches,
+  SESSION_COOKIE, SESSION_DAYS, WORKER_PATH, REPORT_WORKER_PATH, getSigningKey, passwordMatches,
   createSessionValue, verifySessionValue, readCookie, sessionCookieHeader,
 } from "./auth.mjs";
 
@@ -14,8 +14,8 @@ export async function gate(request, env, opts = {}) {
   const url = new URL(request.url);
   const failDelayMs = opts.failDelayMs ?? 800;
 
-  // The background worker checks its own per-request token.
-  if (url.pathname === WORKER_PATH) return undefined;
+  // The background workers check their own per-request token.
+  if (url.pathname === WORKER_PATH || url.pathname === REPORT_WORKER_PATH) return undefined;
 
   if (!env.APP_PASSWORD) {
     return new Response("This site is locked. Set the APP_PASSWORD environment variable in Netlify and redeploy.", {

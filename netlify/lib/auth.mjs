@@ -85,3 +85,19 @@ export async function isAuthenticated(request, env) {
 export async function workerToken(key, cell, model) {
   return sign(key, `worker:${cell}:${model}`);
 }
+
+// Default URL of the report background function.
+export const REPORT_WORKER_PATH = "/.netlify/functions/report-worker";
+
+/** Token the report function hands to its background worker for one report cell and model. */
+export async function reportToken(key, cell, model) {
+  return sign(key, `report:${cell}:${model}`);
+}
+
+/** A short, stable id for the browser's session (for rate limits), without storing the cookie itself. */
+export async function sessionId(request, env) {
+  const key = await getSigningKey(env);
+  const value = readCookie(request.headers.get("cookie"), SESSION_COOKIE);
+  if (!key || !value) return null;
+  return (await sign(key, "sid:" + value)).slice(0, 22);
+}

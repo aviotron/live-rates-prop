@@ -69,6 +69,9 @@ test("SESSION_SECRET is used when set", async () => {
 
 test("worker path passes the gate (it checks its own token)", async () => {
   assert.equal(await gate(req("/.netlify/functions/rates-worker", { method: "POST" }), ENV), undefined);
+  assert.equal(await gate(req("/.netlify/functions/report-worker", { method: "POST" }), ENV), undefined);
+  assert.notEqual(await gate(req("/api/report?lat=1&lng=1"), ENV), undefined, "the report API still needs a session");
+  assert.notEqual(await gate(req("/api/deals?lat=1&lng=1"), ENV), undefined, "the deals API still needs a session");
 });
 
 test("logout clears the cookie", async () => {

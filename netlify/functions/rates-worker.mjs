@@ -4,25 +4,11 @@
 import { getStore } from "@netlify/blobs";
 import { getSigningKey, workerToken, safeEqual } from "../lib/auth.mjs";
 import { parseCell, extractJson, validateResult, mergeAreas, MODELS, DATA_VERSION, MAX_SPOTS_PER_CELL, todayKey } from "../lib/rates-core.mjs";
-import * as anthropicProvider from "../lib/llm-anthropic.mjs";
+import { getProvider } from "../lib/providers.mjs";
 import * as openrouterProvider from "../lib/openrouter.mjs";
+import { placeName } from "../lib/geo.mjs";
 
-// The model id picks the provider: "openrouter:..." goes to OpenRouter, the rest to Anthropic.
-export function getProvider(env, model) {
-  return openrouterProvider.isOpenRouterModel(model) ? openrouterProvider : anthropicProvider;
-}
-
-async function placeName(lat, lng, fetchImpl, zoom = 14) {
-  try {
-    const res = await fetchImpl(
-      `https://nominatim.openstreetmap.org/reverse?format=json&zoom=${zoom}&accept-language=en&lat=${lat}&lon=${lng}`,
-      { headers: { "user-agent": "live-rates-prop/1.0 (Netlify function)", accept: "application/json" }, signal: AbortSignal.timeout(8000) },
-    );
-    if (!res.ok) return "";
-    const d = await res.json();
-    return String(d.display_name || "").replace(/[<>]/g, "").slice(0, 160);
-  } catch { return ""; }
-}
+export { getProvider };
 
 export async function handleWorker(req, { env, store, now = () => Date.now(), fetchImpl = fetch, provider = null, client = null, orFetch = fetch }) {
   let body;
